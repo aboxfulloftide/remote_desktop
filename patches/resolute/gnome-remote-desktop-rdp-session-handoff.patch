@@ -1,0 +1,738 @@
+diff --git a/src/grd-daemon-handover.c b/src/grd-daemon-handover.c
+index 709f14b..6067de2 100644
+--- a/src/grd-daemon-handover.c
++++ b/src/grd-daemon-handover.c
+@@ -25,6 +25,8 @@
+ #include "grd-daemon-handover.h"
+ 
+ #include <gio/gunixfdlist.h>
++#include <glib-unix.h>
++#include <systemd/sd-login.h>
+ #include <glib/gi18n.h>
+ #include <unistd.h>
+ 
+@@ -47,8 +49,13 @@ struct _GrdDaemonHandover
+   GrdDBusRemoteDesktopRdpHandover *remote_desktop_handover;
+ 
+   GDBusObjectManager *handover_object_manager;
++  char *system_name_owner;
+ 
+   GrdSession *session;
++  gboolean local_client;
++  sd_login_monitor *login_monitor;
++  unsigned int login_monitor_source_id;
++  int sleep_inhibitor_fd;
+ 
+   gboolean use_system_credentials;
+   GrdPrompt *prompt;
+@@ -66,6 +73,116 @@ on_remote_desktop_rdp_dispatcher_handover_requested (GObject      *object,
+                                                      GAsyncResult *result,
+                                                      gpointer      user_data);
+ 
++static void
++inhibit_sleep (GrdDaemonHandover *daemon_handover)
++{
++  g_autoptr (GDBusConnection) connection = NULL;
++  g_autoptr (GUnixFDList) fd_list = NULL;
++  g_autoptr (GVariant) reply = NULL;
++  g_autoptr (GError) error = NULL;
++  int fd_index;
++
++  if (daemon_handover->sleep_inhibitor_fd >= 0)
++    return;
++
++  connection = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, &error);
++  if (connection)
++    {
++      reply = g_dbus_connection_call_with_unix_fd_list_sync (
++        connection,
++        "org.freedesktop.login1",
++        "/org/freedesktop/login1",
++        "org.freedesktop.login1.Manager",
++        "Inhibit",
++        g_variant_new ("(ssss)", "sleep:idle", "GNOME Remote Desktop",
++                       "A remote client is using the session", "block"),
++        G_VARIANT_TYPE ("(h)"),
++        G_DBUS_CALL_FLAGS_NONE,
++        2000, NULL, &fd_list, NULL, &error);
++    }
++
++  if (!reply)
++    {
++      g_warning ("[DaemonHandover] Failed to inhibit sleep: %s", error->message);
++      return;
++    }
++
++  g_variant_get (reply, "(h)", &fd_index);
++  daemon_handover->sleep_inhibitor_fd = g_unix_fd_list_get (fd_list, fd_index, NULL);
++}
++
++static void
++uninhibit_sleep (GrdDaemonHandover *daemon_handover)
++{
++  if (daemon_handover->sleep_inhibitor_fd < 0)
++    return;
++
++  close (daemon_handover->sleep_inhibitor_fd);
++  daemon_handover->sleep_inhibitor_fd = -1;
++}
++
++static char *
++get_session_id (void)
++{
++  char *session_id = grd_get_session_id_from_pid (getpid ());
++
++  return session_id ? session_id : grd_get_session_id_from_uid (getuid ());
++}
++
++/* Check logind again at admission as well as on changes. A queued seat
++ * notification must never allow a handover to the active physical desktop. */
++static gboolean
++may_accept_client (GrdDaemonHandover *daemon_handover,
++                   gboolean          *on_local_seat)
++{
++  const char prefix[] = REMOTE_DESKTOP_HANDOVERS_OBJECT_PATH "/session";
++  const char *path;
++  const char *session_id;
++  g_autofree char *seat = NULL;
++  int ret;
++
++  if (!daemon_handover->remote_desktop_handover)
++    return FALSE;
++
++  path = g_dbus_proxy_get_object_path (G_DBUS_PROXY (daemon_handover->remote_desktop_handover));
++  if (!g_str_has_prefix (path, prefix) || !path[sizeof (prefix) - 1])
++    return FALSE;
++  session_id = path + sizeof (prefix) - 1;
++
++  ret = sd_session_get_seat (session_id, &seat);
++  if (ret == -ENODATA)
++    return TRUE;
++  if (ret < 0)
++    return FALSE;
++
++  if (on_local_seat)
++    *on_local_seat = TRUE;
++
++  return g_str_equal (seat, "seat0") &&
++         daemon_handover->login_monitor_source_id != 0 &&
++         sd_session_is_active (session_id) == 0;
++}
++
++static gboolean
++on_login_monitor_event (int          fd,
++                        GIOCondition condition,
++                        gpointer     user_data)
++{
++  GrdDaemonHandover *daemon_handover = user_data;
++  gboolean failed = (condition & (G_IO_ERR | G_IO_HUP | G_IO_NVAL)) ||
++                    sd_login_monitor_flush (daemon_handover->login_monitor) < 0;
++
++  if (failed)
++    daemon_handover->login_monitor_source_id = 0;
++
++  if (daemon_handover->local_client && daemon_handover->session &&
++      (failed || !may_accept_client (daemon_handover, NULL)))
++    grd_session_rdp_notify_error (GRD_SESSION_RDP (daemon_handover->session),
++                                  GRD_SESSION_RDP_ERROR_LOGOFF_BY_USER);
++
++  return failed ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
++}
++
+ static gboolean
+ grd_daemon_handover_is_ready (GrdDaemon *daemon)
+ {
+@@ -93,7 +210,7 @@ on_take_client_finished (GObject      *object,
+   GrdDBusRemoteDesktopRdpHandover *proxy;
+   GrdDaemonHandover *daemon_handover;
+   GrdRdpServer *rdp_server;
+-  GSocketConnection *socket_connection;
++  g_autoptr (GSocketConnection) socket_connection = NULL;
+ 
+   proxy = GRD_DBUS_REMOTE_DESKTOP_RDP_HANDOVER (object);
+   if (!grd_dbus_remote_desktop_rdp_handover_call_take_client_finish (
+@@ -116,6 +233,11 @@ on_take_client_finished (GObject      *object,
+       return;
+     }
+ 
++  daemon_handover = GRD_DAEMON_HANDOVER (user_data);
++  if (proxy != daemon_handover->remote_desktop_handover ||
++      !may_accept_client (daemon_handover, NULL))
++    return;
++
+   fd = g_unix_fd_list_get (fd_list, fd_idx, &error);
+   if (fd == -1)
+     {
+@@ -127,12 +249,12 @@ on_take_client_finished (GObject      *object,
+   socket = g_socket_new_from_fd (fd, &error);
+   if (!socket)
+     {
++      close (fd);
+       g_warning ("[DaemonHandover] Failed to create socket from fd: %s",
+                  error->message);
+       return;
+     }
+ 
+-  daemon_handover = GRD_DAEMON_HANDOVER (user_data);
+   rdp_server = grd_daemon_get_rdp_server (GRD_DAEMON (daemon_handover));
+   socket_connection = g_socket_connection_factory_create_connection (socket);
+ 
+@@ -172,6 +294,9 @@ on_get_system_credentials_finished (GObject      *object,
+     }
+ 
+   daemon_handover = GRD_DAEMON_HANDOVER (user_data);
++  if (remote_desktop_handover != daemon_handover->remote_desktop_handover)
++    return;
++
+   context = grd_daemon_get_context (GRD_DAEMON (daemon_handover));
+   settings = grd_context_get_settings (context);
+ 
+@@ -262,6 +387,9 @@ on_start_handover_finished (GObject      *object,
+     }
+ 
+   daemon_handover = GRD_DAEMON_HANDOVER (user_data);
++  if (proxy != daemon_handover->remote_desktop_handover)
++    return;
++
+   context = grd_daemon_get_context (GRD_DAEMON (daemon_handover));
+   settings = grd_context_get_settings (context);
+ 
+@@ -305,9 +433,11 @@ static void
+ on_session_stopped (GrdSession        *session,
+                     GrdDaemonHandover *daemon_handover)
+ {
+-  if (grd_is_remote_login ())
++  if (!daemon_handover->local_client && grd_is_remote_login ())
+     grd_session_manager_call_logout_sync ();
+ 
++  uninhibit_sleep (daemon_handover);
++  daemon_handover->local_client = FALSE;
+   daemon_handover->session = NULL;
+ }
+ 
+@@ -474,12 +604,16 @@ on_incoming_new_connection (GrdRdpServer      *rdp_server,
+   GrdContext *context = grd_daemon_get_context (GRD_DAEMON (daemon_handover));
+   GrdSettings *settings = grd_context_get_settings (context);
+ 
++  gboolean on_local_seat = FALSE;
++
+   if (daemon_handover->session)
+     {
+       g_signal_handlers_disconnect_by_func (daemon_handover->session,
+                                             G_CALLBACK (on_session_stopped),
+                                             daemon_handover);
+       grd_session_stop (daemon_handover->session);
++      uninhibit_sleep (daemon_handover);
++      daemon_handover->local_client = FALSE;
+     }
+ 
+   g_signal_connect (session, "stopped",
+@@ -487,6 +621,16 @@ on_incoming_new_connection (GrdRdpServer      *rdp_server,
+                     daemon_handover);
+ 
+   daemon_handover->session = session;
++  if (!may_accept_client (daemon_handover, &on_local_seat))
++    {
++      grd_session_rdp_notify_error (GRD_SESSION_RDP (session),
++                                    GRD_SESSION_RDP_ERROR_LOGOFF_BY_USER);
++      return;
++    }
++
++  daemon_handover->local_client = on_local_seat;
++  if (on_local_seat)
++    inhibit_sleep (daemon_handover);
+ 
+   grd_settings_recreate_rdp_credentials (settings);
+ 
+@@ -573,7 +717,7 @@ on_handover_object_added (GDBusObjectManager *manager,
+   const char *object_path;
+   GCancellable *cancellable;
+ 
+-  session_id = grd_get_session_id_from_pid (getpid ());
++  session_id = get_session_id ();
+   if (!session_id)
+     {
+       g_warning ("[DaemonHandover] Could not get session id");
+@@ -600,11 +744,28 @@ on_handover_object_added (GDBusObjectManager *manager,
+     daemon_handover);
+ }
+ 
++static void
++on_handover_object_removed (GDBusObjectManager *manager,
++                            GDBusObject        *object,
++                            GrdDaemonHandover  *daemon_handover)
++{
++  if (!daemon_handover->remote_desktop_handover ||
++      g_strcmp0 (g_dbus_object_get_object_path (object),
++                 g_dbus_proxy_get_object_path (G_DBUS_PROXY (daemon_handover->remote_desktop_handover))) != 0)
++    return;
++
++  teardown_handover (daemon_handover);
++  g_clear_object (&daemon_handover->remote_desktop_handover);
++  if (daemon_handover->session && daemon_handover->local_client)
++    grd_session_stop (daemon_handover->session);
++}
++
+ static void
+ on_handover_object_manager_acquired (GObject      *source_object,
+                                      GAsyncResult *result,
+                                      gpointer      user_data)
+ {
++  GList *objects;
+   g_autoptr (GDBusObjectManager) manager = NULL;
+   g_autoptr (GError) error = NULL;
+   GrdDaemonHandover *daemon_handover;
+@@ -621,12 +782,27 @@ on_handover_object_manager_acquired (GObject      *source_object,
+     }
+ 
+   daemon_handover = GRD_DAEMON_HANDOVER (user_data);
++  if (!daemon_handover->remote_desktop_dispatcher ||
++      daemon_handover->handover_object_manager ||
++      g_strcmp0 (daemon_handover->system_name_owner,
++                 g_dbus_object_manager_client_get_name (G_DBUS_OBJECT_MANAGER_CLIENT (manager))) != 0)
++    return;
+   daemon_handover->handover_object_manager = g_steal_pointer (&manager);
+ 
+   g_debug ("[DaemonHandover] Watching handover objects");
+ 
+   g_signal_connect (daemon_handover->handover_object_manager, "object-added",
+                     G_CALLBACK (on_handover_object_added), daemon_handover);
++
++  g_signal_connect (daemon_handover->handover_object_manager, "object-removed",
++                    G_CALLBACK (on_handover_object_removed), daemon_handover);
++
++  /* The destination may already have appeared while acquiring the manager. */
++  objects = g_dbus_object_manager_get_objects (daemon_handover->handover_object_manager);
++  for (GList *l = objects; l; l = l->next)
++    on_handover_object_added (daemon_handover->handover_object_manager,
++                              l->data, daemon_handover);
++  g_list_free_full (objects, g_object_unref);
+ }
+ 
+ static void
+@@ -642,7 +818,7 @@ start_watching_handover_objects (GrdDaemonHandover *daemon_handover)
+   grd_dbus_remote_desktop_object_manager_client_new_for_bus (
+     G_BUS_TYPE_SYSTEM,
+     G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
+-    REMOTE_DESKTOP_BUS_NAME,
++    daemon_handover->system_name_owner,
+     REMOTE_DESKTOP_HANDOVERS_OBJECT_PATH,
+     cancellable,
+     on_handover_object_manager_acquired,
+@@ -655,96 +831,50 @@ stop_watching_handover_objects (GrdDaemonHandover *daemon_handover)
+   if (!daemon_handover->handover_object_manager)
+     return;
+ 
+-  g_signal_handlers_disconnect_by_func (daemon_handover->handover_object_manager,
+-                                        G_CALLBACK (on_handover_object_added),
+-                                        daemon_handover);
+-
++  g_signal_handlers_disconnect_by_data (daemon_handover->handover_object_manager, daemon_handover);
+   g_clear_object (&daemon_handover->handover_object_manager);
+ }
+ 
+ static void
+-on_remote_desktop_rdp_handover_proxy_acquired (GObject      *object,
+-                                               GAsyncResult *result,
+-                                               gpointer      user_data)
++on_remote_desktop_rdp_dispatcher_handover_requested (GObject      *object,
++                                                     GAsyncResult *result,
++                                                     gpointer      user_data)
+ {
+-  GrdDaemonHandover *daemon_handover;
+-  g_autoptr (GrdDBusRemoteDesktopRdpHandover) proxy = NULL;
++  GrdDaemonHandover *daemon_handover = GRD_DAEMON_HANDOVER (user_data);
++  GrdDBusRemoteDesktopRdpDispatcher *dispatcher = GRD_DBUS_REMOTE_DESKTOP_RDP_DISPATCHER (object);
++  g_autofree char *path = NULL;
+   g_autoptr (GError) error = NULL;
++  g_autoptr (GDBusObject) destination = NULL;
++  GrdDBusRemoteDesktopRdpHandover *proxy;
+ 
+-  proxy =
+-    grd_dbus_remote_desktop_rdp_handover_proxy_new_for_bus_finish (result,
+-                                                                   &error);
+-  if (!proxy)
++  if (!grd_dbus_remote_desktop_rdp_dispatcher_call_request_handover_finish (
++        dispatcher, &path, result, &error))
+     {
+-      if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-        return;
+-
+-      g_warning ("[DaemonHandover] Failed to create remote desktop handover "
+-                 "proxy: %s", error->message);
++      if (!g_error_matches (error, GRD_DBUS_ERROR, GRD_DBUS_ERROR_NO_HANDOVER) &&
++          !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++        g_warning ("[DaemonHandover] Failed to request handover: %s", error->message);
+       return;
+     }
+ 
+-  daemon_handover = GRD_DAEMON_HANDOVER (user_data);
++  if (dispatcher != daemon_handover->remote_desktop_dispatcher ||
++      !daemon_handover->handover_object_manager)
++    return;
+ 
+-  stop_watching_handover_objects (daemon_handover);
++  destination = g_dbus_object_manager_get_object (daemon_handover->handover_object_manager, path);
++  if (!destination)
++    return;
+ 
+-  daemon_handover->remote_desktop_handover = g_steal_pointer (&proxy);
++  proxy = grd_dbus_remote_desktop_object_peek_rdp_handover (
++    GRD_DBUS_REMOTE_DESKTOP_OBJECT (destination));
++  if (!proxy || proxy == daemon_handover->remote_desktop_handover)
++    return;
+ 
++  teardown_handover (daemon_handover);
++  g_set_object (&daemon_handover->remote_desktop_handover, proxy);
+   setup_handover (daemon_handover);
+-
+   grd_daemon_maybe_enable_services (GRD_DAEMON (daemon_handover));
+ }
+ 
+-static void
+-on_remote_desktop_rdp_dispatcher_handover_requested (GObject      *object,
+-                                                     GAsyncResult *result,
+-                                                     gpointer      user_data)
+-{
+-  GrdDBusRemoteDesktopRdpDispatcher *remote_desktop_dispatcher;
+-  g_autofree char *object_path = NULL;
+-  g_autoptr (GError) error = NULL;
+-  GrdDaemonHandover *daemon_handover;
+-  GCancellable *cancellable;
+-  gboolean success;
+-
+-  remote_desktop_dispatcher = GRD_DBUS_REMOTE_DESKTOP_RDP_DISPATCHER (object);
+-  success =
+-    grd_dbus_remote_desktop_rdp_dispatcher_call_request_handover_finish (
+-      remote_desktop_dispatcher,
+-      &object_path,
+-      result,
+-      &error);
+-  if (!success)
+-    {
+-      if (g_error_matches (error, GRD_DBUS_ERROR, GRD_DBUS_ERROR_NO_HANDOVER))
+-        {
+-          daemon_handover = GRD_DAEMON_HANDOVER (user_data);
+-          start_watching_handover_objects (daemon_handover);
+-        }
+-      else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-        {
+-          g_warning ("[DaemonHandover] Failed to request remote desktop "
+-                     "handover: %s", error->message);
+-        }
+-      return;
+-    }
+-
+-  g_debug ("[DaemonHandover] Using: %s, from dispatcher request",
+-           object_path);
+-
+-  daemon_handover = GRD_DAEMON_HANDOVER (user_data);
+-  cancellable = grd_daemon_get_cancellable (GRD_DAEMON (daemon_handover));
+-
+-  grd_dbus_remote_desktop_rdp_handover_proxy_new_for_bus (
+-    G_BUS_TYPE_SYSTEM,
+-    G_DBUS_PROXY_FLAGS_NONE,
+-    REMOTE_DESKTOP_BUS_NAME,
+-    object_path,
+-    cancellable,
+-    on_remote_desktop_rdp_handover_proxy_acquired,
+-    daemon_handover);
+-}
+-
+ static void
+ on_remote_desktop_rdp_dispatcher_proxy_acquired (GObject      *object,
+                                                  GAsyncResult *result,
+@@ -753,7 +883,6 @@ on_remote_desktop_rdp_dispatcher_proxy_acquired (GObject      *object,
+   g_autoptr (GrdDBusRemoteDesktopRdpDispatcher) proxy = NULL;
+   g_autoptr (GError) error = NULL;
+   GrdDaemonHandover *daemon_handover;
+-  GCancellable *cancellable;
+ 
+   proxy =
+     grd_dbus_remote_desktop_rdp_dispatcher_proxy_new_finish (result, &error);
+@@ -769,15 +898,13 @@ on_remote_desktop_rdp_dispatcher_proxy_acquired (GObject      *object,
+ 
+   daemon_handover = GRD_DAEMON_HANDOVER (user_data);
+ 
+-  g_assert (!daemon_handover->remote_desktop_dispatcher);
++  if (g_strcmp0 (daemon_handover->system_name_owner,
++                 g_dbus_proxy_get_name (G_DBUS_PROXY (proxy))) != 0 ||
++      daemon_handover->remote_desktop_dispatcher)
++    return;
+   daemon_handover->remote_desktop_dispatcher = g_steal_pointer (&proxy);
+ 
+-  cancellable = grd_daemon_get_cancellable (GRD_DAEMON (daemon_handover));
+-  grd_dbus_remote_desktop_rdp_dispatcher_call_request_handover (
+-    daemon_handover->remote_desktop_dispatcher,
+-    cancellable,
+-    on_remote_desktop_rdp_dispatcher_handover_requested,
+-    daemon_handover);
++  start_watching_handover_objects (daemon_handover);
+ }
+ 
+ static void
+@@ -790,12 +917,13 @@ on_gnome_remote_desktop_name_appeared (GDBusConnection *connection,
+   GCancellable *cancellable =
+     grd_daemon_get_cancellable (GRD_DAEMON (daemon_handover));
+ 
++  g_set_str (&daemon_handover->system_name_owner, name_owner);
+   g_debug ("[DaemonHandover] %s name appeared", name);
+ 
+   grd_dbus_remote_desktop_rdp_dispatcher_proxy_new (
+     connection,
+     G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,
+-    REMOTE_DESKTOP_BUS_NAME,
++    name_owner,
+     REMOTE_DESKTOP_DISPATCHER_OBJECT_PATH,
+     cancellable,
+     on_remote_desktop_rdp_dispatcher_proxy_acquired,
+@@ -809,8 +937,12 @@ on_gnome_remote_desktop_name_vanished (GDBusConnection *connection,
+ {
+   GrdDaemonHandover *daemon_handover = user_data;
+ 
++  g_clear_pointer (&daemon_handover->system_name_owner, g_free);
+   g_warning ("[DaemonHandover] %s name vanished", name);
+ 
++  if (daemon_handover->session && daemon_handover->local_client)
++    grd_session_stop (daemon_handover->session);
++
+   teardown_handover (daemon_handover);
+ 
+   g_clear_object (&daemon_handover->remote_desktop_handover);
+@@ -818,7 +950,7 @@ on_gnome_remote_desktop_name_vanished (GDBusConnection *connection,
+ 
+   stop_watching_handover_objects (daemon_handover);
+ 
+-  if (grd_is_remote_login ())
++  if (!daemon_handover->local_client && grd_is_remote_login ())
+     grd_session_manager_call_logout_sync ();
+ }
+ 
+@@ -841,6 +973,7 @@ grd_daemon_handover_new (GError **error)
+ static void
+ grd_daemon_handover_init (GrdDaemonHandover *daemon_handover)
+ {
++  daemon_handover->sleep_inhibitor_fd = -1;
+ }
+ 
+ static void
+@@ -848,6 +981,12 @@ grd_daemon_handover_startup (GApplication *app)
+ {
+   GrdDaemonHandover *daemon_handover = GRD_DAEMON_HANDOVER (app);
+ 
++  if (sd_login_monitor_new ("session", &daemon_handover->login_monitor) >= 0)
++    daemon_handover->login_monitor_source_id =
++      g_unix_fd_add (sd_login_monitor_get_fd (daemon_handover->login_monitor),
++                     G_IO_IN | G_IO_ERR | G_IO_HUP,
++                     on_login_monitor_event, daemon_handover);
++
+   grd_daemon_acquire_mutter_dbus_proxies (GRD_DAEMON (daemon_handover));
+ 
+   g_signal_connect (daemon_handover, "mutter-proxy-acquired",
+@@ -886,6 +1025,11 @@ grd_daemon_handover_shutdown (GApplication *app)
+   g_clear_handle_id (&daemon_handover->gnome_remote_desktop_watch_name_id,
+                      g_bus_unwatch_name);
+ 
++  g_clear_pointer (&daemon_handover->system_name_owner, g_free);
++  uninhibit_sleep (daemon_handover);
++  g_clear_handle_id (&daemon_handover->login_monitor_source_id, g_source_remove);
++  g_clear_pointer (&daemon_handover->login_monitor, sd_login_monitor_unref);
++
+   if (daemon_handover->prompt_cancellable)
+     {
+       g_cancellable_cancel (daemon_handover->prompt_cancellable);
+diff --git a/src/grd-daemon-system.c b/src/grd-daemon-system.c
+index cc151b2..5d2a470 100644
+--- a/src/grd-daemon-system.c
++++ b/src/grd-daemon-system.c
+@@ -410,7 +410,7 @@ on_handle_start_handover (GrdDBusRemoteDesktopRdpHandover *interface,
+                                      remote_client->handover_src->object_path,
+                                      "org.gnome.RemoteDesktop.Rdp.Handover",
+                                      "RedirectClient",
+-                                     redirect_variant,
++                                     g_steal_pointer (&redirect_variant),
+                                      NULL);
+     }
+ 
+@@ -535,13 +535,13 @@ register_handover_iface (GrdRemoteClient *remote_client,
+   g_debug ("[DaemonSystem] Registering handover at: %s",
+            handover->object_path);
+ 
+-  g_dbus_object_manager_server_export (daemon_system->handover_manager_server,
+-                                       handover->skeleton);
+-
+   g_dbus_object_skeleton_add_interface (
+     handover->skeleton,
+     G_DBUS_INTERFACE_SKELETON (handover->interface));
+ 
++  g_dbus_object_manager_server_export (daemon_system->handover_manager_server,
++                                       handover->skeleton);
++
+   g_clear_pointer (&remote_client->handover_src, handover_iface_free);
+   remote_client->handover_src = remote_client->handover_dst;
+   remote_client->handover_dst = handover;
+@@ -572,6 +572,9 @@ grd_remote_client_free (GrdRemoteClient *remote_client)
+ {
+   disconnect_from_remote_display (remote_client);
+ 
++  if (remote_client->session)
++    g_object_remove_weak_pointer (G_OBJECT (remote_client->session),
++                                  (gpointer *) &remote_client->session);
+   g_clear_pointer (&remote_client->id, g_free);
+   g_clear_pointer (&remote_client->hostname, g_free);
+   g_clear_object (&remote_client->socket_connection);
+@@ -605,12 +608,6 @@ get_next_available_id (GrdDaemonSystem *daemon_system)
+   return get_id_from_routing_token (routing_token);
+ }
+ 
+-static void
+-session_disposed (GrdRemoteClient *remote_client)
+-{
+-  remote_client->session = NULL;
+-}
+-
+ static char *
+ try_get_hostname (GrdSessionRdp *session_rdp)
+ {
+@@ -648,9 +645,7 @@ remote_client_new (GrdDaemonSystem *daemon_system,
+   remote_client->hostname = try_get_hostname (GRD_SESSION_RDP (session));
+   remote_client->is_client_mstsc = grd_session_rdp_is_client_mstsc (GRD_SESSION_RDP (session));
+   remote_client->session = session;
+-  g_object_weak_ref (G_OBJECT (session),
+-                     (GWeakNotify) session_disposed,
+-                     remote_client);
++  g_object_add_weak_pointer (G_OBJECT (session), (gpointer *) &remote_client->session);
+ 
+   remote_client->abort_handover_source_id =
+     g_timeout_add_seconds_once (MAX_HANDOVER_WAIT_TIME_S,
+@@ -667,7 +662,8 @@ on_create_remote_display_finished (GObject      *object,
+ {
+   GrdDBusGdmRemoteDisplayFactory *proxy =
+     GRD_DBUS_GDM_REMOTE_DISPLAY_FACTORY (object);
+-  GrdRemoteClient *remote_client = user_data;
++  g_autoptr (GTask) request = user_data;
++  GrdDaemonSystem *daemon_system = g_task_get_source_object (request);
+   g_autoptr (GError) error = NULL;
+ 
+   if (!grd_dbus_gdm_remote_display_factory_call_create_remote_display_finish (
+@@ -675,7 +671,10 @@ on_create_remote_display_finished (GObject      *object,
+     {
+       g_warning ("[DaemonSystem] Error while calling CreateRemoteDisplay on "
+                  "DisplayMananger: %s", error->message);
+-      abort_handover (remote_client);
++      GrdRemoteClient *remote_client = g_hash_table_lookup (daemon_system->remote_clients,
++                                                          g_task_get_task_data (request));
++      if (remote_client)
++        abort_handover (remote_client);
+     }
+ }
+ 
+@@ -758,6 +757,7 @@ on_incoming_new_connection (GrdRdpServer    *rdp_server,
+     grd_daemon_get_cancellable (GRD_DAEMON (daemon_system));
+   GrdRemoteClient *remote_client;
+   GVariant *properties_variant;
++  GTask *request;
+ 
+   g_debug ("[DaemonSystem] Incoming connection without routing token");
+ 
+@@ -770,13 +770,15 @@ on_incoming_new_connection (GrdRdpServer    *rdp_server,
+   g_debug ("[DaemonSystem] Creating remote display with remote id: %s",
+            remote_client->id);
+ 
++  request = g_task_new (daemon_system, cancellable, NULL, NULL);
++  g_task_set_task_data (request, g_strdup (remote_client->id), g_free);
+   properties_variant = serialize_remote_display_properties (remote_client);
+   grd_dbus_gdm_remote_display_factory_call_create_remote_display (
+     daemon_system->remote_display_factory_proxy,
+     properties_variant,
+     cancellable,
+     on_create_remote_display_finished,
+-    remote_client);
++    request);
+ }
+ 
+ static void
+@@ -1173,6 +1175,10 @@ get_remote_client_from_remote_display (GrdDaemonSystem         *daemon_system,
+   return remote_client;
+ }
+ 
++static void on_display_remote_id_updated (GrdDBusGdmRemoteDisplay *display,
++                                          GParamSpec              *pspec,
++                                          GrdDaemonSystem         *daemon_system);
++
+ static void
+ register_handover_for_display (GrdDaemonSystem         *daemon_system,
+                                GrdDBusGdmRemoteDisplay *remote_display)
+@@ -1180,6 +1186,12 @@ register_handover_for_display (GrdDaemonSystem         *daemon_system,
+   GrdRemoteClient *remote_client;
+   const char *session_id;
+ 
++  if (!g_signal_handler_find (remote_display, G_SIGNAL_MATCH_FUNC | G_SIGNAL_MATCH_DATA,
++                              0, 0, NULL, on_display_remote_id_updated, daemon_system))
++    g_signal_connect_object (remote_display, "notify::remote-id",
++                             G_CALLBACK (on_display_remote_id_updated), daemon_system,
++                             G_CONNECT_AFTER);
++
+   remote_client = get_remote_client_from_remote_display (daemon_system,
+                                                          remote_display);
+   if (!remote_client)
+@@ -1209,6 +1221,20 @@ register_handover_for_display (GrdDaemonSystem         *daemon_system,
+   register_handover_iface (remote_client, session_id);
+ }
+ 
++/* Aborting a redirect destroys the old client and its display handlers.
++ * The GDM display itself survives and may be taken over again. */
++static void
++on_display_remote_id_updated (GrdDBusGdmRemoteDisplay *display,
++                              GParamSpec              *pspec,
++                              GrdDaemonSystem         *daemon_system)
++{
++  const char *id = grd_dbus_gdm_remote_display_get_remote_id (display);
++  GrdRemoteClient *client = id ? g_hash_table_lookup (daemon_system->remote_clients, id) : NULL;
++
++  if (client && client->remote_display != display)
++    register_handover_for_display (daemon_system, display);
++}
++
+ static void
+ unregister_handover_for_display (GrdDaemonSystem         *daemon_system,
+                                  GrdDBusGdmRemoteDisplay *remote_display)
+diff --git a/src/grd-egl-thread.c b/src/grd-egl-thread.c
+index 012d026..3e731ab 100644
+--- a/src/grd-egl-thread.c
++++ b/src/grd-egl-thread.c
+@@ -733,6 +733,8 @@ grd_egl_thread_new (GError **error)
+   g_autoptr (GrdEglThread) egl_thread = NULL;
+ 
+   egl_thread = g_new0 (GrdEglThread, 1);
++  egl_thread->drm_render_node_fd = -1;
++  egl_thread->impl.drm_render_node_fd = -1;
+   egl_thread->slot_table =
+     g_hash_table_new_full (NULL, NULL,
+                            NULL, (GDestroyNotify) replaceable_task_free);
+diff --git a/src/grd-session-rdp.c b/src/grd-session-rdp.c
+index 47493a9..9057781 100644
+--- a/src/grd-session-rdp.c
++++ b/src/grd-session-rdp.c
+@@ -470,6 +470,9 @@ grd_session_rdp_notify_error (GrdSessionRdp      *session_rdp,
+     case GRD_SESSION_RDP_ERROR_SERVER_REDIRECTION:
+       session_rdp->rdp_error_info = ERRINFO_CB_CONNECTION_CANCELLED;
+       break;
++    case GRD_SESSION_RDP_ERROR_LOGOFF_BY_USER:
++      session_rdp->rdp_error_info = ERRINFO_LOGOFF_BY_USER;
++      break;
+     }
+ 
+   unset_rdp_peer_flag (session_rdp, RDP_PEER_ACTIVATED);
+diff --git a/src/grd-session-rdp.h b/src/grd-session-rdp.h
+index 90b0a50..de4ffec 100644
+--- a/src/grd-session-rdp.h
++++ b/src/grd-session-rdp.h
+@@ -40,6 +40,7 @@ typedef enum _GrdSessionRdpError
+   GRD_SESSION_RDP_ERROR_CLOSE_STACK_ON_DRIVER_FAILURE,
+   GRD_SESSION_RDP_ERROR_GRAPHICS_SUBSYSTEM_FAILED,
+   GRD_SESSION_RDP_ERROR_SERVER_REDIRECTION,
++  GRD_SESSION_RDP_ERROR_LOGOFF_BY_USER,
+ } GrdSessionRdpError;
+ 
+ typedef enum _GrdRdpChannel

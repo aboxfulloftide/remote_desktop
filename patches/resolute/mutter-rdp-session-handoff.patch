@@ -1,0 +1,310 @@
+diff --git a/src/backends/meta-backend.c b/src/backends/meta-backend.c
+index 9e9ece8..718cb96 100644
+--- a/src/backends/meta-backend.c
++++ b/src/backends/meta-backend.c
+@@ -952,23 +952,7 @@ meta_backend_create_launcher (MetaBackend   *backend,
+                               MetaLauncher **launcher_out,
+                               GError       **error)
+ {
+-  g_autoptr (MetaLauncher) launcher = NULL;
+-  gboolean ret;
+-
+-  ret = META_BACKEND_GET_CLASS (backend)->create_launcher (backend,
+-                                                           &launcher,
+-                                                           error);
+-
+-  if (launcher)
+-    {
+-      g_signal_connect_object (launcher, "notify::session-active",
+-                               G_CALLBACK (on_session_active_changed),
+-                               backend,
+-                               G_CONNECT_DEFAULT);
+-    }
+-
+-  *launcher_out = g_steal_pointer (&launcher);
+-  return ret;
++  return META_BACKEND_GET_CLASS (backend)->create_launcher (backend, launcher_out, error);
+ }
+ #endif
+ 
+@@ -1415,6 +1399,17 @@ meta_backend_initable_init (GInitable     *initable,
+ 
+   priv->in_init = FALSE;
+ 
++#ifdef HAVE_LOGIND
++  if (priv->launcher)
++    {
++      g_signal_connect_object (priv->launcher, "notify::session-active",
++                               G_CALLBACK (on_session_active_changed),
++                               backend, G_CONNECT_DEFAULT);
++      if (!meta_launcher_is_session_active (priv->launcher))
++        meta_backend_pause (backend);
++    }
++#endif
++
+   return TRUE;
+ }
+ 
+diff --git a/src/backends/meta-eis.c b/src/backends/meta-eis.c
+index c0e9091..3173d2e 100644
+--- a/src/backends/meta-eis.c
++++ b/src/backends/meta-eis.c
+@@ -227,9 +227,10 @@ meta_event_source_free (MetaEventSource *source)
+ {
+   GSource *g_source = (GSource *) source;
+ 
+-  /* ignore the return value of close, it's not like we can do something
+-   * about it */
+-  close (source->event_poll_fd.fd);
++  /* The fd comes from eis_get_fd() and is owned (and closed) by libeis;
++   * closing it here as well is a double close that can hit an unrelated fd
++   * reused by another thread in between (e.g. libudev on the input thread
++   * while devices are re-added on session resume). */
+ 
+   g_source_destroy (g_source);
+   g_source_unref (g_source);
+diff --git a/src/backends/meta-monitor-manager-private.h b/src/backends/meta-monitor-manager-private.h
+index a231203..52629f9 100644
+--- a/src/backends/meta-monitor-manager-private.h
++++ b/src/backends/meta-monitor-manager-private.h
+@@ -305,6 +305,11 @@ void               meta_monitor_manager_reconfigure (MetaMonitorManager *manager
+ META_EXPORT_TEST
+ void               meta_monitor_manager_reload (MetaMonitorManager *manager);
+ 
++void               meta_monitor_manager_set_hide_physical_monitors (MetaMonitorManager *manager,
++                                                                    gboolean            hide);
++
++gboolean           meta_monitor_manager_is_hiding_physical_monitors (MetaMonitorManager *manager);
++
+ gboolean           meta_monitor_manager_get_monitor_matrix (MetaMonitorManager *manager,
+                                                             MetaMonitor        *monitor,
+                                                             MetaLogicalMonitor *logical_monitor,
+diff --git a/src/backends/meta-monitor-manager.c b/src/backends/meta-monitor-manager.c
+index 96fa7db..4b25841 100644
+--- a/src/backends/meta-monitor-manager.c
++++ b/src/backends/meta-monitor-manager.c
+@@ -110,6 +110,7 @@ typedef struct _MetaMonitorManagerPrivate
+   MetaPowerSave power_save_mode;
+   gboolean initial_orient_change_done;
+ 
++  gboolean hide_physical_monitors;
+   GList *virtual_monitors;
+ 
+   gboolean shutting_down;
+@@ -3801,6 +3802,7 @@ destroy_monitor (MetaMonitor *monitor)
+ static void
+ rebuild_monitors (MetaMonitorManager *manager)
+ {
++  gboolean virtual_only = meta_monitor_manager_is_hiding_physical_monitors (manager);
+   GList *old_monitors = NULL;
+   GList *gpus;
+   GList *l;
+@@ -3812,7 +3814,8 @@ rebuild_monitors (MetaMonitorManager *manager)
+       GList *l_next = l->next;
+       MetaMonitor *monitor = META_MONITOR (l->data);
+ 
+-      if (meta_monitor_update_outputs (monitor))
++      if ((!virtual_only || meta_monitor_is_virtual (monitor)) &&
++          meta_monitor_update_outputs (monitor))
+         {
+           old_monitors = g_list_remove_link (old_monitors, l);
+           manager->monitors = g_list_concat (manager->monitors, l);
+@@ -3823,7 +3826,7 @@ rebuild_monitors (MetaMonitorManager *manager)
+ 
+   g_list_free_full (old_monitors, (GDestroyNotify) destroy_monitor);
+ 
+-  gpus = meta_backend_get_gpus (manager->backend);
++  gpus = virtual_only ? NULL : meta_backend_get_gpus (manager->backend);
+   for (l = gpus; l; l = l->next)
+     {
+       MetaGpu *gpu = l->data;
+@@ -4140,6 +4143,33 @@ meta_monitor_manager_reconfigure (MetaMonitorManager *manager)
+   meta_monitor_manager_ensure_configured (manager);
+ }
+ 
++/**
++ * meta_monitor_manager_set_hide_physical_monitors:
++ * @manager: a #MetaMonitorManager
++ * @hide: whether physical monitors should be left out of the layout
++ *
++ * While @hide is set and at least one virtual monitor exists, only virtual
++ * monitors are part of the monitor layout. Takes effect on the next reload.
++ */
++void
++meta_monitor_manager_set_hide_physical_monitors (MetaMonitorManager *manager,
++                                                 gboolean            hide)
++{
++  MetaMonitorManagerPrivate *priv =
++    meta_monitor_manager_get_instance_private (manager);
++
++  priv->hide_physical_monitors = hide;
++}
++
++gboolean
++meta_monitor_manager_is_hiding_physical_monitors (MetaMonitorManager *manager)
++{
++  MetaMonitorManagerPrivate *priv =
++    meta_monitor_manager_get_instance_private (manager);
++
++  return priv->hide_physical_monitors && priv->virtual_monitors;
++}
++
+ void
+ meta_monitor_manager_reload (MetaMonitorManager *manager)
+ {
+diff --git a/src/backends/meta-renderer.c b/src/backends/meta-renderer.c
+index ea47cf1..628b83d 100644
+--- a/src/backends/meta-renderer.c
++++ b/src/backends/meta-renderer.c
+@@ -46,6 +46,11 @@
+ 
+ #include "backends/meta-backend-private.h"
+ #include "backends/meta-logical-monitor-private.h"
++#include "backends/meta-renderer-view.h"
++
++#ifdef HAVE_NATIVE_BACKEND
++#include "backends/native/meta-crtc-virtual.h"
++#endif
+ 
+ enum
+ {
+@@ -91,6 +96,27 @@ meta_renderer_create_cogl_renderer (MetaRenderer *renderer)
+   return META_RENDERER_GET_CLASS (renderer)->create_cogl_renderer (renderer);
+ }
+ 
++/*
++ * Views backed by a virtual CRTC (e.g. screen cast / remote desktop virtual
++ * monitors) render offscreen and don't need the session to own the display
++ * hardware, so they keep running while the session is paused (inactive on its
++ * seat). This lets a remote desktop client keep driving the session while the
++ * physical seat shows something else. The CRTC of a view never changes, so the
++ * same predicate keeps inhibit/uninhibit balanced across pause and resume.
++ */
++static gboolean
++view_pauses_with_session (MetaRendererView *view)
++{
++#ifdef HAVE_NATIVE_BACKEND
++  MetaCrtc *crtc = meta_renderer_view_get_crtc (view);
++
++  if (crtc && META_IS_CRTC_VIRTUAL (crtc))
++    return FALSE;
++#endif
++
++  return TRUE;
++}
++
+ static MetaRendererView *
+ meta_renderer_create_view (MetaRenderer        *renderer,
+                            MetaLogicalMonitor  *logical_monitor,
+@@ -269,7 +295,7 @@ meta_renderer_add_view (MetaRenderer     *renderer,
+ 
+   priv->views = g_list_append (priv->views, view);
+ 
+-  if (priv->is_paused)
++  if (priv->is_paused && view_pauses_with_session (view))
+     {
+       ClutterFrameClock *frame_clock =
+         clutter_stage_view_get_frame_clock (CLUTTER_STAGE_VIEW (view));
+@@ -308,9 +334,12 @@ meta_renderer_pause (MetaRenderer *renderer)
+   for (l = priv->views; l; l = l->next)
+     {
+       ClutterStageView *stage_view = l->data;
+-      ClutterFrameClock *frame_clock =
+-        clutter_stage_view_get_frame_clock (stage_view);
++      ClutterFrameClock *frame_clock;
+ 
++      if (!view_pauses_with_session (META_RENDERER_VIEW (stage_view)))
++        continue;
++
++      frame_clock = clutter_stage_view_get_frame_clock (stage_view);
+       clutter_frame_clock_inhibit (frame_clock);
+     }
+ }
+@@ -328,9 +357,12 @@ meta_renderer_resume (MetaRenderer *renderer)
+   for (l = priv->views; l; l = l->next)
+     {
+       ClutterStageView *stage_view = l->data;
+-      ClutterFrameClock *frame_clock =
+-        clutter_stage_view_get_frame_clock (stage_view);
++      ClutterFrameClock *frame_clock;
++
++      if (!view_pauses_with_session (META_RENDERER_VIEW (stage_view)))
++        continue;
+ 
++      frame_clock = clutter_stage_view_get_frame_clock (stage_view);
+       clutter_frame_clock_uninhibit (frame_clock);
+     }
+ 
+diff --git a/src/backends/native/meta-monitor-manager-native.c b/src/backends/native/meta-monitor-manager-native.c
+index e5a5c0b..6d0acd4 100644
+--- a/src/backends/native/meta-monitor-manager-native.c
++++ b/src/backends/native/meta-monitor-manager-native.c
+@@ -410,12 +410,25 @@ meta_monitor_manager_native_disconnect_hotplug_handler (MetaMonitorManagerNative
+ void
+ meta_monitor_manager_native_pause (MetaMonitorManagerNative *manager_native)
+ {
++  MetaMonitorManager *manager = META_MONITOR_MANAGER (manager_native);
++
+   meta_monitor_manager_native_disconnect_hotplug_handler (manager_native);
++
++  /* The session no longer owns the physical outputs; if it is being driven
++   * through virtual monitors, make those the whole desktop. */
++  meta_monitor_manager_set_hide_physical_monitors (manager, TRUE);
++  if (meta_monitor_manager_is_hiding_physical_monitors (manager))
++    meta_monitor_manager_reload (manager);
+ }
+ 
+ void
+ meta_monitor_manager_native_resume (MetaMonitorManagerNative *manager_native)
+ {
++  MetaMonitorManager *manager = META_MONITOR_MANAGER (manager_native);
++
++  /* Physical outputs come back with the full reload triggered by
++   * meta_kms_resume() via the hotplug handler connected here. */
++  meta_monitor_manager_set_hide_physical_monitors (manager, FALSE);
+   meta_monitor_manager_native_connect_hotplug_handler (manager_native);
+ }
+ 
+diff --git a/src/tests/native-virtual-monitor.c b/src/tests/native-virtual-monitor.c
+index 9b24e51..fe6594c 100644
+--- a/src/tests/native-virtual-monitor.c
++++ b/src/tests/native-virtual-monitor.c
+@@ -36,6 +36,9 @@ meta_test_virtual_monitor_create (void)
+   MetaMonitorConfigManager *config_manager =
+     meta_monitor_manager_get_config_manager (monitor_manager);
+   MetaRenderer *renderer = meta_backend_get_renderer (backend);
++  /* The headless test backend has no physical libinput devices to suspend.
++   * Exercise the shared renderer pause/resume path used by the native seat. */
++  MetaBackendClass *backend_class = g_type_class_peek (META_TYPE_BACKEND);
+   MetaVirtualMonitor *virtual_monitor;
+   g_autoptr (MetaVirtualMonitorInfo) monitor_info = NULL;
+   GError *error = NULL;
+@@ -57,6 +60,9 @@ meta_test_virtual_monitor_create (void)
+                                                        "MetaTestVendor",
+                                                        "MetaVirtualMonitor",
+                                                        "0x1234");
++  /* A background seat session can already be paused when RDP creates its
++   * first virtual monitor. Both rendering here and reclaim below must work. */
++  backend_class->pause (backend);
+   virtual_monitor = meta_monitor_manager_create_virtual_monitor (monitor_manager,
+                                                                  monitor_info,
+                                                                  &error);
+@@ -102,6 +108,10 @@ meta_test_virtual_monitor_create (void)
+                                  meta_ref_test_determine_ref_test_flag ());
+     }
+ 
++  backend_class->resume (backend);
++  backend_class->pause (backend);
++  views = meta_renderer_get_views (renderer);
++  g_assert_cmpint (g_list_length (views), ==, 1);
+   actor = clutter_actor_new ();
+   clutter_actor_set_position (actor, 10, 10);
+   clutter_actor_set_size (actor, 40, 40);
+@@ -115,6 +125,7 @@ meta_test_virtual_monitor_create (void)
+                                  meta_ref_test_determine_ref_test_flag ());
+     }
+ 
++  backend_class->resume (backend);
+   g_object_unref (virtual_monitor);
+   meta_monitor_manager_reload (monitor_manager);
+ 

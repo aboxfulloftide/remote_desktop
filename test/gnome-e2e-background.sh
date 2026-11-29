@@ -14,7 +14,7 @@ cli() { ssh -o BatchMode=yes "$U@$CIP" "$@"; }
 pass=0; fail=0
 check() { if [ "$2" = "$3" ]; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1 (got '$2', want '$3')"; fail=$((fail+1)); fi; }
 wait_for() { local i; for i in $(seq 1 "$1"); do eval "$2" && return 0; sleep 1; done; return 1; }
-graphical_session() { tgt "for s in \$(loginctl list-sessions --no-legend | awk '\$3==\"$U\" {print \$1}'); do [ \"\$(loginctl show-session \$s -p Type --value)\" = wayland ] && echo \$s; done | head -1"; }
+graphical_session() { tgt "sh -s" < "$HERE/graphical-sessions"; }
 prop() { tgt "loginctl show-session $1 -p $2 --value"; }
 monitors() { tgt "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus gdbus call --session --dest org.gnome.Mutter.DisplayConfig --object-path /org/gnome/Mutter/DisplayConfig --method org.gnome.Mutter.DisplayConfig.GetCurrentState" | grep -oE "\(\('[A-Za-z0-9-]+'" | tr -d "(\'" | sort | tr '\n' ' ' | sed 's/ $//'; }
 grab_remote() { cli "DISPLAY=:77 xwd -root -silent | convert xwd:- /tmp/r.png" && scp -q "$U@$CIP:/tmp/r.png" "$SHOTS/$1.png"; }

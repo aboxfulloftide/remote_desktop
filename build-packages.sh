@@ -1,21 +1,56 @@
 #!/bin/bash
-# Build patched Ubuntu noble packages (run inside the build VM, as a user with sudo).
-# Usage: build-packages.sh <patches-dir> [package...]   (default: all three)
+# Usage: build-packages.sh <patches-dir> [package...]
 set -euo pipefail
-PATCHES=$(realpath "${1:?patches dir}"); shift
-PKGS=("${@:-mutter gdm3 gnome-remote-desktop}")
-[ $# -eq 0 ] && PKGS=(mutter gdm3 gnome-remote-desktop)
-mkdir -p ~/build && cd ~/build
-for pkg in "${PKGS[@]}"; do
-  echo "=== $pkg"
-  rm -rf "$pkg"-src && mkdir "$pkg"-src && cd "$pkg"-src
-  apt-get source -q "$pkg" >/dev/null 2>&1
-  cd "$(find . -maxdepth 1 -mindepth 1 -type d | head -1)"
-  patch -p1 < "$PATCHES/$pkg-rdp-session-handoff.patch"
+patches=$(realpath "${1:?provide the patches directory}")
+shift
+packages=("$@")
+if (( ! $# )); then packages=(mutter gdm3 gnome-remote-desktop); fi
+
+. /etc/os-release
+case "${ID}/${VERSION_CODENAME}" in
+  ubuntu/noble) ;;
+  ubuntu/resolute)
+    if [[ -d "$patches/resolute" ]]; then patches="$patches/resolute"; fi
+    [[ -f "$patches/versions" ]] || { echo 'Missing Resolute patch set' >&2; exit 1; }
+    ;;
+  *) echo "Unsupported build distribution: $PRETTY_NAME" >&2; exit 1 ;;
+esac
+
+build_root=${BUILD_ROOT:-"$HOME/build"}
+mkdir -p "$build_root"
+build_root=$(realpath "$build_root")
+for pkg in "${packages[@]}"; do
+  case "$pkg" in mutter|gdm3|gnome-remote-desktop) ;; *) echo "Unknown package: $pkg" >&2; exit 1 ;; esac
+  patch_file="$patches/$pkg-rdp-session-handoff.patch"
+  [[ -r "$patch_file" ]]
+  spec=$pkg
+  if [[ $VERSION_CODENAME == resolute ]]; then
+    version=$(awk -v pkg="$pkg" '$1 == pkg { print $2 }' "$patches/versions")
+    [[ -n $version ]]
+    spec="$pkg=$version"
+  fi
+  output="$build_root/$pkg-src"
+  if [[ -e $output ]]; then
+    echo "Choose a fresh BUILD_ROOT to keep the existing build in $output" >&2
+    exit 1
+  fi
+  staging=$(mktemp -d "$build_root/.$pkg-build.XXXXXX")
+  echo "Building $spec in $staging"
+  cd "$staging"
+  apt-get source --only-source "$spec"
+  sources=(*/debian/changelog)
+  [[ ${#sources[@]} == 1 && -f ${sources[0]} ]]
+  cd "${sources[0]%/debian/changelog}"
+  if [[ $VERSION_CODENAME == resolute ]]; then
+    [[ $(dpkg-parsechangelog -S Version) == "$version" ]]
+  fi
+  patch --batch --forward --fuzz=0 -p1 < "$patch_file"
   DEBEMAIL="rdp-handoff@localhost" DEBFULLNAME="rdp-handoff" \
-    dch -l +rdphandoff "Local <-> remote (RDP) console session handoff." >/dev/null 2>&1
-  DEB_BUILD_OPTIONS="nocheck nodoc parallel=$(nproc)" \
+    dch --newversion "$(dpkg-parsechangelog -S Version)+rdphandoff1" \
+        --distribution "$VERSION_CODENAME" "Local and RDP console session handoff."
+  DEB_BUILD_OPTIONS="${DEB_BUILD_OPTIONS:-parallel=$(nproc)}" \
     dpkg-buildpackage -b -uc -us > ../build.log 2>&1 || { tail -40 ../build.log; exit 1; }
-  cd ~/build
-  ls "$pkg"-src/*.deb
+  cd "$build_root"
+  mv -T "$staging" "$output"
+  ls "$output"/*.deb
 done

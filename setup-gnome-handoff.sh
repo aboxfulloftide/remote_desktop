@@ -1,9 +1,23 @@
 #!/bin/bash
-# Configure an Ubuntu noble machine (with the patched mutter/gdm3/gnome-remote-desktop
+# Configure an Ubuntu machine (with the patched mutter/gdm3/gnome-remote-desktop
 # packages installed) for local <-> RDP console session handoff. Run as root.
-# Usage: setup-gnome-handoff.sh <rdp-gateway-user> <rdp-gateway-password>
+# Usage: setup-gnome-handoff.sh [--defer-restart] <rdp-gateway-user> <rdp-gateway-password>
 set -euo pipefail
+defer_restart=false
+if [[ ${1:-} == --defer-restart ]]; then defer_restart=true; shift; fi
 GW_USER=${1:?gateway user}; GW_PASS=${2:?gateway password}
+. /etc/os-release
+grd=(grdctl --system)
+if [[ ${VERSION_CODENAME:-} == resolute ]]; then
+  # GRD 50 selects system settings for the service account. Run the child
+  # directly so a configuration failure is returned to this script.
+  command -v pkexec >/dev/null || { echo 'GNOME Remote Desktop requires the pkexec package to enable its system service' >&2; exit 1; }
+  grd=(runuser -u gnome-remote-desktop -- grdctl)
+  for package in gdm3 libgdm1 gir1.2-gdm-1.0 libmutter-18-0 mutter-common mutter-common-bin gir1.2-mutter-18 gnome-remote-desktop; do
+    version=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$package")
+    [[ $version == "installed "*+rdphandoff* ]] || { echo "Install the patched $package first" >&2; exit 1; }
+  done
+fi
 
 # GDM: enable Remote Login and let it take over existing local sessions.
 python3 - <<'PY'
@@ -29,14 +43,30 @@ if [ ! -e "$KEY" ]; then
     -subj "/CN=$(hostname)" -keyout "$KEY" -out "$CRT" 2>/dev/null
   chown gnome-remote-desktop: "$KEY" "$CRT"
 fi
-grdctl --system rdp set-tls-key "$KEY"
-grdctl --system rdp set-tls-cert "$CRT"
-grdctl --system rdp set-credentials "$GW_USER" "$GW_PASS"
-grdctl --system rdp enable
+"${grd[@]}" rdp set-tls-key "$KEY"
+"${grd[@]}" rdp set-tls-cert "$CRT"
+"${grd[@]}" rdp set-credentials "$GW_USER" "$GW_PASS"
+"${grd[@]}" rdp enable
 systemctl enable --now gnome-remote-desktop.service
 
 # The handover daemon must run in every graphical session, including local ones.
 systemctl --global enable gnome-remote-desktop-handover.service
 
-systemctl restart gdm3 || true
-grdctl --system status
+if ! "$defer_restart"; then
+  systemctl restart gdm3
+  if [[ ${VERSION_CODENAME:-} == resolute ]]; then
+    systemctl restart gnome-remote-desktop.service
+    # The configuration status can say "enabled" before a socket is bound.
+    for ((attempt=0; attempt<30; attempt++)); do
+      port=$(busctl --system get-property org.gnome.RemoteDesktop \
+        /org/gnome/RemoteDesktop/Rdp/Server org.gnome.RemoteDesktop.Rdp.Server Port 2>/dev/null) || port=
+      [[ $port =~ ^i[[:space:]][1-9][0-9]*$ ]] && break
+      sleep 1
+    done
+    if (( attempt == 30 )); then
+      echo 'GNOME Remote Desktop has not reported a bound RDP port. Check its system service journal.' >&2
+      exit 1
+    fi
+  fi
+fi
+"${grd[@]}" status

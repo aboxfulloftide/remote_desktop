@@ -5,18 +5,24 @@
 set -uo pipefail
 DOM=$1; IP=$2; U=$3; PW=$4; CIP=${5:-}
 HERE=$(cd "$(dirname "$0")" && pwd)
+if ! ssh "$U@$IP" 'systemd-detect-virt --quiet --vm'; then
+  echo "Preparation requires a reachable virtual-machine target." >&2
+  exit 1
+fi
 [ -n "$CIP" ] && ssh "$U@$CIP" 'pkill -u $USER -x xfreerdp3; pkill -u $USER -x Xvfb' 2>/dev/null
-ssh "$U@$IP" 'sudo rm -f /var/crash/*; sudo reboot' 2>/dev/null
+ssh "$U@$IP" 'systemd-detect-virt --quiet --vm && sudo systemctl reboot' || exit 1
 sleep 10
 for i in $(seq 1 80); do
-  ssh -o ConnectTimeout=2 "$U@$IP" 'loginctl list-sessions --no-legend | grep -q "gdm .*seat0"' 2>/dev/null && break
+  ssh -o ConnectTimeout=2 "$U@$IP" 'sid=$(loginctl show-seat seat0 -p ActiveSession --value) && [ -n "$sid" ] && [ "$(loginctl show-session "$sid" -p Class --value)" = greeter ]' 2>/dev/null && break
+  if (( i == 80 )); then echo "Timed out waiting for the VM greeter." >&2; exit 1; fi
   sleep 3
 done
 sleep 8
 virsh send-key "$DOM" KEY_ENTER >/dev/null; sleep 2
 "$HERE/vm-type" "$DOM" "$PW" --enter
 for i in $(seq 1 40); do
-  ssh "$U@$IP" "loginctl list-sessions --no-legend | awk '\$3==\"$U\" && \$4==\"seat0\" && \$6==\"active\"' | grep -q ." && break
+  ssh "$U@$IP" 'sid=$(loginctl show-seat seat0 -p ActiveSession --value) && [ -n "$sid" ] && [ "$(loginctl show-session "$sid" -p Name --value)" = "$(id -un)" ]' && break
+  if (( i == 40 )); then echo "Timed out waiting for the VM user session." >&2; exit 1; fi
   sleep 2
 done
 sleep 15

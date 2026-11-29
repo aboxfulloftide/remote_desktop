@@ -13,7 +13,7 @@ cli() { ssh -o BatchMode=yes "$U@$CIP" "$@"; }
 pass=0; fail=0
 check() { if [ "$2" = "$3" ]; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1 (got '$2', want '$3')"; fail=$((fail+1)); fi; }
 wait_for() { local i; for i in $(seq 1 "$1"); do eval "$2" && return 0; sleep 1; done; return 1; }
-seat_session() { tgt "loginctl list-sessions --no-legend | awk '\$2==$(tgt id -u) && \$4==\"seat0\" {print \$1}'"; }
+seat_session() { tgt "sh -s -- seat0" < "$HERE/graphical-sessions"; }
 SID=$(seat_session)
 seat_active_class() { tgt "loginctl show-session \$(loginctl show-seat seat0 -p ActiveSession --value) -p Class --value"; }
 # Connector names of the monitors mutter currently exposes via DisplayConfig.

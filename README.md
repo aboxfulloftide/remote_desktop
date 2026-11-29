@@ -1,8 +1,113 @@
-# Local ⇄ RDP desktop session handoff (Ubuntu 24.04)
+# Local ⇄ RDP desktop session handoff for Ubuntu
 
 Patches for mutter, gdm3 and gnome-remote-desktop that hand the real GNOME Wayland session on the physical
 seat to a Remote Login RDP client and back, Windows-style. A remote logon locks the console onto the GDM
 greeter and takes over the session; logging in locally takes it back and disconnects the remote client.
+
+## Ubuntu 26.04 (Resolute)
+
+The GNOME 50 port is in `patches/resolute/`. It targets Ubuntu's GDM 50.1,
+Mutter 50.1 (ABI 18) and GNOME Remote Desktop 50.2. The exact source revisions
+are recorded in `patches/resolute/versions`. The original Ubuntu 24.04 patches
+remain in `patches/`.
+
+Build on an amd64 Resolute build VM with source repositories enabled, the
+three packages' build dependencies and `devscripts` installed. Use a fresh
+output directory for each build.
+
+```bash
+export BUILD_ROOT="$HOME/build/rdp-resolute-1"
+./build-packages.sh patches
+```
+
+The build selects the release's patches, requests each listed Ubuntu source
+revision and checks that it applies without fuzz. It writes the binary packages
+under `$BUILD_ROOT/{mutter,gdm3,gnome-remote-desktop}-src/`. To stage a test
+installation in a disposable Resolute VM, run the following there, with
+`BUILD_ROOT` pointing at the copied build outputs. Installing display-manager
+packages can interrupt a graphical login. Take a VM snapshot first. Install
+`pkexec` in minimal test images so GNOME's service helper can enable RDP.
+
+```bash
+sudo apt install \
+  "$BUILD_ROOT"/mutter-src/{libmutter-18-0,gir1.2-mutter-18,mutter-common,mutter-common-bin}_*.deb \
+  "$BUILD_ROOT"/gdm3-src/{gdm3,libgdm1,gir1.2-gdm-1.0}_*.deb \
+  "$BUILD_ROOT"/gnome-remote-desktop-src/gnome-remote-desktop_*.deb
+sudo ./setup-gnome-handoff.sh --defer-restart <rdp-gateway-user> <rdp-gateway-password>
+```
+
+The setup command configures remote login and defers the explicit service
+restarts. From SSH or a text console **inside the test VM**, run
+`sudo systemctl restart gdm3 && sudo systemctl restart gnome-remote-desktop.service`
+to load both updated daemons. A VM reboot also loads the updated components.
+Use the VM snapshot
+to restore the full pre-test package, credential and configuration state.
+Changing `RemoteLoginTakeover` to `false` takes effect on GDM's next startup.
+An existing seatless Remote Login desktop keeps its original logind seat
+assignment. Save work in that desktop and sign out during the deployment
+window. The next new desktop can then be opened on seat0.
+
+### Checks on Ubuntu 26.04.1 amd64
+
+The three patches apply to the pinned Ubuntu sources with zero fuzz. Eight
+runtime packages were built together. On the target package set, an APT
+simulation selected exactly those eight upgrades and no removals. The matching
+Ubuntu binaries for this machine are staged in `build/resolute/rollback/`
+with a SHA-256 manifest verified against the Ubuntu package index. An APT
+simulation using a temporary copy of the installed-package state selected
+eight downgrades and no removals for the return path. In the VM, an actual
+downgrade restored all eight Ubuntu versions. After the services restarted,
+seat0 had an active Wayland greeter and RDP listened on port 3389. These
+packages restore the binaries. The VM snapshot also restores login settings
+and credentials.
+
+To restore the eight original binaries during a maintenance window, run these
+commands from the repository root in SSH or a text console.
+
+```bash
+(cd build/resolute/rollback && sha256sum -c SHA256SUMS)
+sudo systemctl stop gdm3.service gnome-remote-desktop.service
+sudo apt-get --allow-downgrades install ./build/resolute/rollback/*.deb
+sudo systemctl restart gdm3 && sudo systemctl restart gnome-remote-desktop.service
+```
+
+GDM's common tests passed. Mutter's monitor configuration, native virtual
+monitor, screen cast, persistent virtual monitor, input capture and remote
+desktop tests passed using software rendering. The virtual-monitor regression
+case checks that frames continue while the session is paused. GNOME Remote
+Desktop's FreeRDP loopback test passed. Seventeen additional Mutter tests
+covering monitor layout, hotplug, cursor handling and KMS helpers also passed.
+
+With a private D-Bus dispatcher and simulated logind seat state, the handover
+daemon rediscovered a removed and recreated destination, refused an active-seat
+connection and streamed an 800 × 600 frame from an inactive seat. Changing that
+seat back to active disconnected the client with `ERRINFO_LOGOFF_BY_USER` and
+released the sleep/idle inhibitor. Five consecutive reruns passed.
+
+In an Ubuntu 26.04 QEMU guest with virtio-gpu, real GDM/PAM and FreeRDP,
+the first remote login opened an inactive Wayland session on seat0. Mutter
+exposed one virtual remote monitor. The local console stayed on GDM, and
+console keystrokes did not reach the remote application. Logging in on the
+console reclaimed the same session and application PID, restored the virtual
+machine's physical connector and disconnected FreeRDP with
+`ERRINFO_LOGOFF_BY_USER`. On the reverse path an incorrect password left the
+console active, and a correct password handed the same desktop back to RDP.
+Locking the remote desktop disconnected the client. Authenticating again at
+GDM unlocked the same background session. Forcibly stopping the client and
+reconnecting also preserved the application process.
+
+A second test started a fresh desktop at the VM console. An independent
+FreeRDP client took it over, entered five strings that matched the application's
+contents exactly, and disconnected when the console reclaimed the same session
+and application. One initial connection timed out at GNOME Remote Desktop's
+30-second handover limit before the remote greeter was ready. Reconnecting
+succeeded. Two earlier automated input sequences repeated characters when
+both client and server ran inside the same CPU-emulated guest. Three later
+sequences there matched. The cause of the repeated input is undetermined.
+With `RemoteLoginTakeover=false`, the first connection during service startup
+also timed out. After reconnecting, a fresh authenticated login opened a
+standard active remote Wayland session with no seat assigned.
+Hardware GPU and physical console validation on the target machine is pending.
 
 ## How it works
 
@@ -45,7 +150,7 @@ session when none does. **GDM reads `custom.conf` only at startup:** restart gdm
   - Fixes a use-after-free in the system daemon. After a handover was aborted (client went away mid-handover), the
     next remote logon to the same session crashed the daemon.
 
-### Build, install, configure
+### Ubuntu 24.04 build and installation
 ```
 # in an Ubuntu 24.04 build machine with deb-src enabled and build-deps installed:
 ./build-packages.sh patches                    # -> ~/build/<pkg>-src/*.deb (+rdphandoff1)
@@ -59,7 +164,7 @@ The client must support server redirection (mstsc, FreeRDP 3, Remmina) and the R
 gnome-remote-desktop 46 drops clients without GFX ("Client did not advertise support for the Graphics Pipeline"). In
 Remmina, set the colour depth to one of the "GFX" options.
 
-### Tests (VMs only)
+### Ubuntu 24.04 test results (VMs only)
 `test/gnome-prepare.sh` reboots the target and logs in locally via `virsh send-key`. `test/gnome-e2e.sh` then runs N
 remote-takeover and local-reclaim cycles. It checks seat/session state, monitor layout (DisplayConfig), the sleep
 inhibitor, streaming, remote vs physical input (via a saved file), and the remote disconnect reason.
@@ -69,7 +174,7 @@ handover (redirected reconnect blocked with iptables on the client VM) and is ta
 then takes it over, and N normal cycles follow (53/53 with 2 cycles). Also checked by hand: a locked session is unlocked for the remote user, the stock dialog
 appears with the option off, and stock headless remote login works with no local session.
 
-### Known limitations
+### Ubuntu 24.04 known limitations
 - Background seat0 sessions need a graphical seat0 with VTs. Otherwise GDM falls back to the stock headless session.
 - A background session takes up a VT on seat0 for as long as it runs, like any other logged-in session.
 - The first remote session after boot occasionally drops one key chord (seen once: a Ctrl+S didn't register).

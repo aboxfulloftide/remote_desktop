@@ -1,0 +1,11 @@
+#!/bin/sh
+# List every Wayland session for the current user, optionally on a given seat.
+set -eu
+sessions=$(loginctl show-user "$(id -u)" --property=Sessions --value)
+for session in $sessions; do
+    [ "$(loginctl show-session "$session" --property=Type --value)" = wayland ] || continue
+    if [ "$#" -gt 0 ]; then
+        [ "$(loginctl show-session "$session" --property=Seat --value)" = "$1" ] || continue
+    fi
+    printf '%s\n' "$session"
+done
