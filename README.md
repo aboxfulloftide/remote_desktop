@@ -6,7 +6,7 @@ greeter and takes over the session; logging in locally takes it back and disconn
 
 ## Ubuntu 26.04 (Resolute)
 
-The GNOME 50 port is in `patches/resolute/`. It targets Ubuntu's GDM 50.1,
+The GNOME 50 port is in `patches/resolute/`. It targets Ubuntu's GDM 50.3,
 Mutter 50.1 (ABI 18) and GNOME Remote Desktop 50.2. The exact source revisions
 are recorded in `patches/resolute/versions`. The original Ubuntu 24.04 patches
 remain in `patches/`.
@@ -47,29 +47,44 @@ An existing seatless Remote Login desktop keeps its original logind seat
 assignment. Save work in that desktop and sign out during the deployment
 window. The next new desktop can then be opened on seat0.
 
-### Checks on Ubuntu 26.04.1 amd64
+### GDM 50.3 validation on Ubuntu 26.04.1 amd64
 
-The three patches apply to the pinned Ubuntu sources with zero fuzz. Eight
-runtime packages were built together. On the target package set, an APT
-simulation selected exactly those eight upgrades and no removals. The matching
-Ubuntu binaries for this machine are staged in `build/resolute/rollback/`
-with a SHA-256 manifest verified against the Ubuntu package index. An APT
-simulation using a temporary copy of the installed-package state selected
-eight downgrades and no removals for the return path. In the VM, an actual
-downgrade restored all eight Ubuntu versions. After the services restarted,
-seat0 had an active Wayland greeter and RDP listened on port 3389. These
-packages restore the binaries. The VM snapshot also restores login settings
-and credentials.
+The handoff patch applies without fuzz to Ubuntu's `50.3-0ubuntu0.2`
+source and retains the PAM environment filtering from CVE-2026-133445.
+Remote takeover reauthenticates without inheriting the local session's
+PAM environment. The GDM test suite passed. An APT simulation selected the
+three GDM runtime packages for upgrade and no removals.
 
-To restore the eight original binaries during a maintenance window, run these
-commands from the repository root in SSH or a text console.
+On a physical system with an ASPEED controller and an NVIDIA RTX 5070, the
+console reclaimed the same Wayland session after GPU memory was freed.
+With the software-encoding option below, the next RDP login reclaimed that
+session again. The session leader and GNOME Shell process survived the
+round trip.
+
+### Optional software encoding for the RDP greeter
+
+If both CUDA and Vulkan initialization fail for the temporary RDP login
+screen and the client disconnects before login, install the systemd drop-in
+from the repository root.
 
 ```bash
-(cd build/resolute/rollback && sha256sum -c SHA256SUMS)
-sudo systemctl stop gdm3.service gnome-remote-desktop.service
-sudo apt-get --allow-downgrades install ./build/resolute/rollback/*.deb
-sudo systemctl restart gdm3 && sudo systemctl restart gnome-remote-desktop.service
+sudo install -D -m 0644 contrib/90-greeter-software-rendering.conf \
+  /etc/systemd/user/gnome-remote-desktop-handover.service.d/90-greeter-software-rendering.conf
 ```
+
+The next temporary greeter uses software encoding. The drop-in selects it
+only for GDM greeter accounts, so the user desktop can still use hardware
+encoding. Remove the drop-in to restore the default on future greeters.
+If the physical screen goes black during reclaim and the NVIDIA kernel
+driver reports allocation failures, free GPU memory before trying again.
+
+### Initial Resolute port checks with GDM 50.1
+
+The three original patches applied to their pinned sources without fuzz.
+All eight runtime packages built and installed together in the test VM.
+An APT simulation selected eight upgrades and no removals. A test downgrade
+to the corresponding Ubuntu packages restored the Wayland greeter and the
+RDP listener on port 3389.
 
 GDM's common tests passed. Mutter's monitor configuration, native virtual
 monitor, screen cast, persistent virtual monitor, input capture and remote
@@ -107,7 +122,6 @@ sequences there matched. The cause of the repeated input is undetermined.
 With `RemoteLoginTakeover=false`, the first connection during service startup
 also timed out. After reconnecting, a fresh authenticated login opened a
 standard active remote Wayland session with no seat assigned.
-Hardware GPU and physical console validation on the target machine is pending.
 
 ## How it works
 
