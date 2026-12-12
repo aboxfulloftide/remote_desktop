@@ -78,6 +78,31 @@ encoding. Remove the drop-in to restore the default on future greeters.
 If the physical screen goes black during reclaim and the NVIDIA kernel
 driver reports allocation failures, free GPU memory before trying again.
 
+### Optional software cursor for the Ubuntu Wayland session
+
+If GNOME Shell crashes while the physical console reclaims the session,
+check the crash trace for `gbm_bo_destroy()` during KMS hardware cursor
+cleanup. To bypass that path, install the per-user systemd drop-in from the
+repository root.
+
+```bash
+install -D -m 0644 contrib/90-rdp-software-cursor.conf \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/org.gnome.Shell@ubuntu.service.d/90-rdp-software-cursor.conf"
+systemctl --user daemon-reload
+```
+
+Save your work, then sign out and sign back in to apply the setting. To
+verify it, check the new session log for `Disabling hardware cursors`.
+To restore the default, remove the drop-in, reload the user service
+manager, and sign out and back in.
+
+On the same Ubuntu 26.04.1 system with an ASPEED controller and an RTX 5070,
+one console → RDP → console round trip passed with the software cursor and
+the RDP greeter's software encoding enabled. The Strata model stayed loaded
+with `--set vram-reserve-mib=1024`. Both directions preserved the same
+Wayland session and GNOME Shell process. Reclaiming the console restored
+both physical monitors and disconnected the RDP client as expected.
+
 ### Initial Resolute port checks with GDM 50.1
 
 The three original patches applied to their pinned sources without fuzz.
