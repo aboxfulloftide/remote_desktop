@@ -103,6 +103,39 @@ with `--set vram-reserve-mib=1024`. Both directions preserved the same
 Wayland session and GNOME Shell process. Reclaiming the console restored
 both physical monitors and disconnected the RDP client as expected.
 
+### Mutter 50.1 virtual-monitor VRAM fix
+
+The Resolute build uses Ubuntu's `50.1-0ubuntu2.6` source and includes an
+upstream fix that releases virtual-monitor framebuffers when the display
+configuration changes. Mutter used to keep references to those offscreen
+buffers in a list for native scanout surfaces. The fix comes from
+[Mutter MR !5197](https://gitlab.gnome.org/GNOME/mutter/-/merge_requests/5197).
+
+The virtual-monitor regression check verifies that the framebuffer is freed
+when its monitor is removed. The check failed without the backport and
+passed with it. The monitor configuration, native virtual monitor, native
+screen cast, persistent virtual monitor and remote desktop suites all
+passed with software rendering.
+
+On Ubuntu 26.04.1 with an RTX 5070 and an ASPEED controller, three
+console → Thincast RDP → console round trips retained the same Wayland
+session and GNOME Shell process. The software cursor and greeter software
+encoding were enabled. Strata stayed loaded at 8,196 MiB with a 1,024 MiB
+reserve. The median of the last three samples in each console interval was:
+
+| Console state | GNOME Shell (MiB) | Free GPU memory (MiB) |
+| --- | ---: | ---: |
+| Before switching | 942 | 1,767 |
+| After round trip 1 | 903 | 1,489 |
+| After round trip 2 | 646 | 1,925 |
+| After round trip 3 | 666 | 1,481 |
+
+The RDP handover process retained about 207 MiB after each console reclaim.
+On the third reclaim, free GPU memory briefly dropped to 234 MiB and the
+NVIDIA driver logged an NVKMS buffer allocation failure. Free GPU memory
+then recovered. The backport addresses retained virtual framebuffers.
+Reclaim can still hit transient GPU memory pressure.
+
 ### Initial Resolute port checks with GDM 50.1
 
 The three original patches applied to their pinned sources without fuzz.

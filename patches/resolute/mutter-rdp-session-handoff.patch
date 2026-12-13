@@ -265,11 +265,28 @@ index e5a5c0b..6d0acd4 100644
    meta_monitor_manager_native_connect_hotplug_handler (manager_native);
  }
  
+diff --git a/src/backends/native/meta-renderer-native.c b/src/backends/native/meta-renderer-native.c
+index d53a298..0c93c9b 100644
+--- a/src/backends/native/meta-renderer-native.c
++++ b/src/backends/native/meta-renderer-native.c
+@@ -1658,8 +1658,10 @@ detach_onscreens (MetaRenderer *renderer)
+       ClutterStageView *stage_view = l->data;
+       CoglFramebuffer *onscreen = clutter_stage_view_get_onscreen (stage_view);
+
+-      if (META_IS_ONSCREEN_NATIVE (onscreen))
+-        meta_onscreen_native_detach (META_ONSCREEN_NATIVE (onscreen));
++      if (!META_IS_ONSCREEN_NATIVE (onscreen))
++        continue;
++
++      meta_onscreen_native_detach (META_ONSCREEN_NATIVE (onscreen));
+
+       renderer_native->detached_onscreens =
+         g_list_prepend (renderer_native->detached_onscreens,
 diff --git a/src/tests/native-virtual-monitor.c b/src/tests/native-virtual-monitor.c
-index 9b24e51..fe6594c 100644
+index 9b24e51..edfa46c 100644
 --- a/src/tests/native-virtual-monitor.c
 +++ b/src/tests/native-virtual-monitor.c
-@@ -36,6 +36,9 @@ meta_test_virtual_monitor_create (void)
+@@ -36,6 +36,9 @@
    MetaMonitorConfigManager *config_manager =
      meta_monitor_manager_get_config_manager (monitor_manager);
    MetaRenderer *renderer = meta_backend_get_renderer (backend);
@@ -279,7 +296,15 @@ index 9b24e51..fe6594c 100644
    MetaVirtualMonitor *virtual_monitor;
    g_autoptr (MetaVirtualMonitorInfo) monitor_info = NULL;
    GError *error = NULL;
-@@ -57,6 +60,9 @@ meta_test_virtual_monitor_create (void)
+@@ -47,6 +50,7 @@
+   GList *views;
+   int i;
+   ClutterActor *actor;
++  gpointer offscreen;
+
+   g_assert_null (meta_monitor_config_manager_get_current (config_manager));
+   g_assert_null (meta_monitor_manager_get_logical_monitors (monitor_manager));
+@@ -57,6 +61,9 @@
                                                         "MetaTestVendor",
                                                         "MetaVirtualMonitor",
                                                         "0x1234");
@@ -289,7 +314,7 @@ index 9b24e51..fe6594c 100644
    virtual_monitor = meta_monitor_manager_create_virtual_monitor (monitor_manager,
                                                                   monitor_info,
                                                                   &error);
-@@ -102,6 +108,10 @@ meta_test_virtual_monitor_create (void)
+@@ -102,6 +109,10 @@
                                   meta_ref_test_determine_ref_test_flag ());
      }
  
@@ -300,11 +325,17 @@ index 9b24e51..fe6594c 100644
    actor = clutter_actor_new ();
    clutter_actor_set_position (actor, 10, 10);
    clutter_actor_set_size (actor, 40, 40);
-@@ -115,6 +125,7 @@ meta_test_virtual_monitor_create (void)
+@@ -115,8 +126,13 @@
                                   meta_ref_test_determine_ref_test_flag ());
      }
  
 +  backend_class->resume (backend);
++  offscreen = clutter_stage_view_get_onscreen (CLUTTER_STAGE_VIEW (views->data));
++  g_object_add_weak_pointer (G_OBJECT (offscreen), &offscreen);
++
    g_object_unref (virtual_monitor);
    meta_monitor_manager_reload (monitor_manager);
++  g_assert_null (offscreen);
  
+   g_assert_null (meta_monitor_manager_ensure_configured (monitor_manager));
+   g_assert_null (meta_monitor_manager_get_logical_monitors (monitor_manager));
