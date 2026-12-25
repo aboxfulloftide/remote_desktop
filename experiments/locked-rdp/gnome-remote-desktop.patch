@@ -13,38 +13,192 @@
      {
        uint32_t os_major_type =
          freerdp_settings_get_uint32 (rdp_settings, FreeRDP_OsMajorType);
+--- a/src/grd-daemon-system.c
++++ b/src/grd-daemon-system.c
+@@ -420,6 +420,12 @@
+     certificate,
+     key);
+
++  /* StartHandover consumed this request. If the transport disappears before
++   * TakeClient, a later login must be able to raise the waiting property
++   * again, even while the old redirect is pending. */
++  grd_dbus_remote_desktop_rdp_handover_set_handover_is_waiting (
++    remote_client->handover_dst->interface, FALSE);
++
+   if (remote_client->abort_handover_source_id == 0)
+     {
+       remote_client->abort_handover_source_id =
 --- a/src/grd-daemon-handover.c
 +++ b/src/grd-daemon-handover.c
-@@ -433,7 +433,32 @@
+@@ -54,8 +54,10 @@
+   GrdSession *session;
+   gboolean local_client;
+   sd_login_monitor *login_monitor;
+   unsigned int login_monitor_source_id;
++  unsigned int idle_seat_check_id;
++  gboolean seat_was_inactive;
+   int sleep_inhibitor_fd;
+
+   gboolean use_system_credentials;
+   GrdPrompt *prompt;
+@@ -163,8 +165,67 @@
+          sd_session_is_active (session_id) == 0;
+ }
+
+ static gboolean
++has_inactive_desktop (void)
++{
++  g_autofree char *id = get_session_id ();
++  g_autofree char *seat = NULL;
++  g_autofree char *klass = NULL;
++
++  return id && sd_session_get_class (id, &klass) >= 0 &&
++         g_str_equal (klass, "user") &&
++         sd_session_get_seat (id, &seat) >= 0 &&
++         g_str_equal (seat, "seat0") &&
++         sd_session_is_active (id) == 0;
++}
++
++static void
++lock_inactive_desktop (GrdDaemonHandover *daemon_handover)
++{
++  g_autoptr (GError) error = NULL;
++  g_autoptr (GVariant) reply = NULL;
++  GDBusConnection *bus =
++    g_application_get_dbus_connection (G_APPLICATION (daemon_handover));
++
++  if (!bus || !has_inactive_desktop ())
++    return;
++
++  reply = g_dbus_connection_call_sync (
++    bus, "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
++    "org.gnome.ScreenSaver", "Lock", NULL, G_VARIANT_TYPE_UNIT,
++    G_DBUS_CALL_FLAGS_NO_AUTO_START, 1500, NULL, &error);
++  if (!reply)
++    g_warning ("[DaemonHandover] Could not secure inactive desktop: %s",
++               error->message);
++}
++
++static gboolean
++check_idle_seat (gpointer user_data)
++{
++  GrdDaemonHandover *daemon_handover = user_data;
++
++  daemon_handover->idle_seat_check_id = 0;
++  if (!daemon_handover->session)
++    lock_inactive_desktop (daemon_handover);
++  return G_SOURCE_REMOVE;
++}
++
++/* A client can disappear after authentication but before ownership of
++ * the transport transfers. No session-stopped signal exists in that
++ * case. Allow redirection to finish, without extending the deadline on
++ * unrelated logind events. Recheck the seat and client at expiry. */
++static void
++check_for_abandoned_handover (GrdDaemonHandover *daemon_handover)
++{
++  if (daemon_handover->session || !has_inactive_desktop ())
++    g_clear_handle_id (&daemon_handover->idle_seat_check_id, g_source_remove);
++  else if (!daemon_handover->idle_seat_check_id)
++    daemon_handover->idle_seat_check_id =
++      g_timeout_add (5000, check_idle_seat, daemon_handover);
++}
++
++static gboolean
+ on_login_monitor_event (int          fd,
+                         GIOCondition condition,
+                         gpointer     user_data)
+ {
+@@ -179,8 +240,15 @@
+       (failed || !may_accept_client (daemon_handover, NULL)))
+     grd_session_rdp_notify_error (GRD_SESSION_RDP (daemon_handover->session),
+                                   GRD_SESSION_RDP_ERROR_LOGOFF_BY_USER);
+
++  /* Unrelated session events (including the lock itself) must not
++   * issue repeated lock requests while a greeter remains active. */
++  if (has_inactive_desktop () != daemon_handover->seat_was_inactive)
++    {
++      daemon_handover->seat_was_inactive = !daemon_handover->seat_was_inactive;
++      check_for_abandoned_handover (daemon_handover);
++    }
+   return failed ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+ }
+
+ static gboolean
+@@ -409,8 +477,9 @@
+   g_autofree char *username = NULL;
+   g_autofree char *password = NULL;
+   const char *object_path;
+
++  check_for_abandoned_handover (daemon_handover);
+   if (!grd_settings_get_rdp_credentials (settings,
+                                          &username, &password,
+                                          NULL))
+     g_assert_not_reached ();
+@@ -432,8 +501,11 @@
+ static void
  on_session_stopped (GrdSession        *session,
                      GrdDaemonHandover *daemon_handover)
  {
-+  /* A lost transport must not leave an unlocked desktop behind the
-+   * greeter. A real console reclaim has already activated the session.
-+   * Never select a different user's session or act on a replacement. */
 +  if (daemon_handover->local_client && daemon_handover->session == session)
-+    {
-+      g_autofree char *id = get_session_id ();
-+      g_autofree char *seat = NULL;
-+      g_autoptr (GError) error = NULL;
-+      g_autoptr (GVariant) reply = NULL;
-+      GDBusConnection *bus =
-+        g_application_get_dbus_connection (G_APPLICATION (daemon_handover));
-+
-+      if (bus && id && sd_session_get_seat (id, &seat) >= 0 &&
-+          g_str_equal (seat, "seat0") && sd_session_is_active (id) == 0)
-+        {
-+          reply = g_dbus_connection_call_sync (
-+            bus, "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
-+            "org.gnome.ScreenSaver", "Lock", NULL, G_VARIANT_TYPE_UNIT,
-+            G_DBUS_CALL_FLAGS_NO_AUTO_START, 1500, NULL, &error);
-+          if (!reply)
-+            g_warning ("[DaemonHandover] Lock after disconnect failed: %s",
-+                       error->message);
-+        }
-+    }
++    lock_inactive_desktop (daemon_handover);
 +
    if (!daemon_handover->local_client && grd_is_remote_login ())
      grd_session_manager_call_logout_sync ();
 
    uninhibit_sleep (daemon_handover);
+@@ -562,11 +634,21 @@
+   const char *object_path =
+     g_dbus_proxy_get_object_path (G_DBUS_PROXY (interface));
+   GrdContext *context = grd_daemon_get_context (GRD_DAEMON (daemon_handover));
+   GrdSettings *settings = grd_context_get_settings (context);
+-  GrdSessionRdp *session_rdp = GRD_SESSION_RDP (daemon_handover->session);
++  g_autoptr (GrdSessionRdp) session_rdp = NULL;
+   g_autofree char *certificate = NULL;
+
++  /* The greeter transport may have closed during PAM authentication.
++   * Ignore a late signal instead of dereferencing a stopped session. */
++  if (interface != daemon_handover->remote_desktop_handover ||
++      !daemon_handover->session)
++    {
++      g_debug ("[DaemonHandover] Ignoring obsolete redirect");
++      return;
++    }
++
++  session_rdp = g_object_ref (GRD_SESSION_RDP (daemon_handover->session));
+   g_debug ("[DaemonHandover] At: %s, received RedirectClient signal",
+            object_path);
+
+   g_object_get (G_OBJECT (settings),
+@@ -574,9 +656,10 @@
+                 NULL);
+
+   if (!grd_session_rdp_send_server_redirection (session_rdp, routing_token,
+                                                 username, password,
+-                                                certificate))
++                                                certificate) &&
++      daemon_handover->session == GRD_SESSION (session_rdp))
+     grd_session_stop (daemon_handover->session);
+ }
+
+ static void
+@@ -627,8 +710,9 @@
+                                     GRD_SESSION_RDP_ERROR_LOGOFF_BY_USER);
+       return;
+     }
+
++  g_clear_handle_id (&daemon_handover->idle_seat_check_id, g_source_remove);
+   daemon_handover->local_client = on_local_seat;
+   if (on_local_seat)
+     inhibit_sleep (daemon_handover);
+
+@@ -1026,8 +1110,9 @@
+                      g_bus_unwatch_name);
+
+   g_clear_pointer (&daemon_handover->system_name_owner, g_free);
+   uninhibit_sleep (daemon_handover);
++  g_clear_handle_id (&daemon_handover->idle_seat_check_id, g_source_remove);
+   g_clear_handle_id (&daemon_handover->login_monitor_source_id, g_source_remove);
+   g_clear_pointer (&daemon_handover->login_monitor, sd_login_monitor_unref);
+
+   if (daemon_handover->prompt_cancellable)

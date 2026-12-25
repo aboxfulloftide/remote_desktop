@@ -37,6 +37,42 @@ desktop. A greeter alone does not prove the background desktop locked.
 Finally, sign in locally during a connection and verify the foreground
 desktop stays unlocked after the handover daemon releases the transport.
 
+## Two clients and a canceled login
+
+Use separate clients A (3440×1440) and B (1920×1080), one test account,
+one Shell process and one GNOME Text Editor marker. Use SSH in the guest.
+The arguments to `test/handoff-owner` are the expected owner, display mode
+and number of established RDP sockets on port 3389. The four output fields
+are session ID, session leader PID, Shell PID and editor PID. Compare each
+successful result to the baseline. Inspect both clients as well. A socket
+at a remote greeter does not imply control of the desktop.
+
+| Action | Expected check |
+| --- | --- |
+| Sign in locally | `test/handoff-owner local 1280x800 0` |
+| Authenticate A, leave B at the remote greeter | `test/handoff-owner remote 3440x1440 2` |
+| Cancel B at its password prompt | `test/handoff-owner remote 3440x1440 1` |
+| Reconnect B and authenticate | A exits. `test/handoff-owner remote 1920x1080 1` |
+| Reopen A to the password prompt, then sign in locally | B exits. A still sees the prompt. `test/handoff-owner local 1280x800 1` |
+| Submit valid credentials on A and interrupt the connection just after submission | If the desktop left the console, wait for the five-second handoff check and run `test/locked-handover --disconnected`. If it never left, verify the original local owner instead. |
+| Reconnect A and authenticate within 30 seconds of the interrupted login | `test/handoff-owner remote 3440x1440 1` with the original session and processes. The handover service must not need a restart. |
+| Repeat reconnect after the handoff deadline | `test/handoff-owner remote 3440x1440 1` with the original session and processes. |
+| Sign in locally | `test/handoff-owner local 1280x800 0` even after the handoff deadline |
+
+Before rebooting the disposable VM, check all handover processes. The
+desktop daemon's restart count omits the separate greeter daemons. Run
+the following from the guest checkout with access to the boot journal.
+
+```bash
+sudo journalctl -b --no-pager -o cat | ./test/handoff-log
+```
+
+Exit 1 means crash, restart or lock errors. Exit 2 means the input
+did not contain both server startup and graphics negotiation. Counts
+describe log records, so one crash can produce several matching lines.
+Use a fresh boot and inspect failures in context. A clean log cannot
+establish that the desktop actually locked.
+
 ## Physical AMD and Windows checks
 
 - Confirm one usable remote output at 3440 × 1440 with no second desktop or inaccessible windows. On reclaim verify 2560 × 1600 at 165 Hz with the original fractional scaling and working keyboard and pointer.

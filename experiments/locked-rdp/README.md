@@ -16,7 +16,7 @@ its virtual terminal. A separate greeter still handles local reclaim.
 
 ## Packaged trial
 
-The `+rdphandoff2~lock3` set adds GNOME Shell and gnome-shell-common to
+The `+rdphandoff2~lock6` set adds GNOME Shell and gnome-shell-common to
 the eight original packages. Only Shell's locked `unlock-dialog` mode
 uses Mutter's `inhibit_for_lock` method. Other callers retain the ordinary
 stop-sharing behavior. If the new method is missing, Shell calls the
@@ -51,6 +51,70 @@ installer checks for a VM before installing this variant. The backup
 records the suffix so the normal offline rollback command works without
 a variant flag. Use the lab audit after rollback to check all ten stock
 versions. The packages are local builds and the checksums do not authenticate the builder.
+
+### Competing clients and interrupted login
+
+The lock3 stop handler did not run if a client left after submitting a
+valid password but before its RDP session reached the user daemon. We
+reproduced this in a disposable VM. The physical greeter stayed in front,
+but both logind and GNOME reported the background desktop unlocked.
+
+Starting with lock4 the service also checks for a missing transport when seat activity changes and
+at handoff start. For an inactive seat0 user session without a client, it
+schedules a five-second check. Extra notifications do not extend the
+pending deadline. Client admission, seat activation and daemon disposal
+cancel the pending check. The callback verifies the client and seat again.
+This is a grace period, not an atomic guarantee. A slow redirect can
+require another unlock, and an inactive local user desktop switched away
+without RDP can also be locked. A failed lock request is logged.
+
+The first implementation also rearmed the timer on unrelated logind
+notifications. Lock4 recorded repeated lock timeouts and a greeter
+crash when a redirect arrived after the session stopped. The desktop
+service itself reported zero restarts. Lock5 limits monitor scheduling
+to changes in the inactive state, ignores late redirects from missing
+sessions or obsolete proxies, and holds a session reference through
+the redirect call.
+
+Lock6 clears `HandoverIsWaiting` as soon as `StartHandover` consumes a
+request. Previously, killing a client just after password submission left
+that property true until the system daemon's 30-second timeout. A second
+login during that window could transfer the pending client without a new
+property notification, leaving it at the greeter. The new login now raises
+the property again and the existing user daemon starts its handover.
+This change applies to the system daemon in GNOME Remote Desktop.
+
+In the disposable VM, lock6 reset the property to false after an
+interrupted login. A reconnect within 16 seconds resumed the same session,
+Shell and editor at 3440×1440 with zero handover service restarts. The
+two-client test then passed A-to-B takeover, cancellation, local reclaim
+and disconnected lock. A further reconnect passed manual lock and unlock,
+local reclaim and the synthetic color check at maximum error 2/255.
+These tests used virtual graphics.
+
+The full ten-package lock6 set was then built from fresh source, collected
+with ten verified hashes, and installed into the disposable VM. The lab
+audit passed all ten versions after reboot. The interrupted-login and
+immediate reconnect test passed again with the same session, Shell and
+editor. Manual lock and unlock preserved the RDP connection, local login
+reclaimed the desktop, and the 3440×1440 color check had maximum channel
+error 2/255. The boot journal had zero crash records, handover restarts or
+lock errors. Upstream package test suites were skipped with `nocheck`.
+
+The [two-client procedure](../../docs/TESTS.md#two-clients-and-a-canceled-login)
+used two FreeRDP processes on separate X displays. The ten packages were
+built with `parallel=10 nocheck` and tested in a disposable KVM guest.
+
+- Client A at 3440×1440 retained the desktop while B waited at the greeter.
+  Closing B at the password prompt did not interrupt A.
+- After B authenticated, A exited. B displayed the test bars at 1920×1080.
+  The desktop session, leader, Shell and editor identities stayed the same.
+- A returned to the password prompt. A local sign-in disconnected B and
+  reclaimed the desktop at 1280×800. A still showed the password prompt.
+- With A waiting, we submitted valid credentials and stopped the client
+  approximately 120 ms after Return. Six seconds later the desktop was
+  locked and inactive, the greeter was foreground and no RDP connection
+  remained. New ScreenCast and RemoteDesktop requests were rejected.
 
 ### Lock3 package test on December 25, 2026
 

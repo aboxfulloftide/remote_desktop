@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Read-only snapshot for the test account with one Shell and one marker editor.
+set -euo pipefail
+export LC_ALL=C
+[[ $# == 3 && $1 =~ ^(remote|local)$ && $2 =~ ^[0-9]+x[0-9]+$ && $3 =~ ^[0-9]+$ ]] || {
+    echo 'Usage: handoff-owner local|remote WIDTHxHEIGHT ESTABLISHED_COUNT' >&2
+    exit 2
+}
+fail() { echo "FAIL: $*" >&2; exit 1; }
+sid=$("$(dirname "$0")/graphical-sessions")
+[[ -n $sid && $sid != *$'\n'* ]] || fail 'Expected one Wayland desktop'
+prop() { loginctl show-session "$1" -p "$2" --value; }
+[[ $(prop "$sid" Seat) == seat0 ]] || fail 'Wrong seat'
+leader=$(prop "$sid" Leader)
+shell=$(pgrep -u "$UID" -x gnome-shell)
+editor=$(pgrep -u "$UID" -x gnome-text-edit)
+[[ $shell =~ ^[0-9]+$ && $editor =~ ^[0-9]+$ ]] || fail 'Expected one Shell and one editor'
+fg=$(loginctl show-seat seat0 -p ActiveSession --value)
+if [[ $1 == local ]]; then
+    [[ $fg == "$sid" && $(prop "$sid" Active) == yes ]] || fail 'Not foreground'
+    monitor=Virtual-
+else
+    [[ $(prop "$fg" Class) == greeter && $(prop "$sid" Active) == no ]] || fail 'Greeter missing'
+    monitor=Meta-
+fi
+[[ $(prop "$sid" LockedHint) == no ]] || fail 'Desktop locked'
+display=$(gdctl show)
+[[ $(grep -c 'Monitor ' <<<"$display") == 1 && $display == *"Monitor $monitor"* &&
+   $display == *"$2@"* ]] || fail 'Unexpected VM display'
+count=$(ss -Htn state established sport = :3389 | wc -l)
+[[ $count == "$3" ]] || fail "Expected $3 RDP sockets, saw $count"
+printf '%s %s %s %s\n' "$sid" "$leader" "$shell" "$editor"

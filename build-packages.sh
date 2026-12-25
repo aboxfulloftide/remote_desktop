@@ -6,7 +6,7 @@ shift
 suffix=+rdphandoff1
 if [[ ${1:-} == --locked-rdp-lab ]]; then
   trial=$(realpath "$(dirname "$0")/experiments/locked-rdp")
-  suffix=+rdphandoff2~lock3
+  suffix=+rdphandoff2~lock6
   shift
 fi
 packages=("$@")

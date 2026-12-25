@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 STANDARD = '+rdphandoff1'
-LOCK_LAB = '+rdphandoff2~lock3'
+LOCK_LAB = '+rdphandoff2~lock6'
 BASE = Path('/var/backups/rdp-handoff')
 GROUPS = {
     'gdm3': ['gdm3', 'libgdm1', 'gir1.2-gdm-1.0'],

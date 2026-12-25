@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Feed the full guest boot journal (-o cat), including transient greeters.
+# Print aggregate counts only. Do not store raw login logs.
+set -euo pipefail
+export LC_ALL=C
+awk '
+/RDP server started/ { servers++ }
+/RDPGFX.*CapsAdvertise/ { clients++ }
+/gnome-remote-de.*segfault|gnome-remote-desktop.*(core-dump|status=[0-9]+\/SEGV)/ { crashes++ }
+/gnome-remote-desktop-handover.service: Scheduled restart job/ { restarts++ }
+/\[DaemonHandover\] (Could not secure inactive desktop|Lock after disconnect failed):/ { lock_errors++ }
+END {
+    printf "RDP starts %d, graphics negotiations %d, crash records %d, handover restarts %d, lock errors %d\n",
+           servers, clients, crashes, restarts, lock_errors
+    if (!servers || !clients) exit 2
+    if (crashes || restarts || lock_errors) exit 1
+}'

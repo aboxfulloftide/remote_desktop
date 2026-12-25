@@ -1,6 +1,6 @@
 # Remote desktop work status
 
-Updated 2026-12-25 17:10 EST
+Updated 2026-12-25 17:30 EST
 
 ## Goal
 
@@ -8,24 +8,30 @@ Connect from Windows to the laptop's existing GNOME desktop, including after the
 
 ## Current state
 
-The `+rdphandoff2~lock5` GNOME RDP experiment is built and installed in the disposable test VM. Its source changes are in this working tree but are not yet committed. The last pushed commit is `65b1b48` on `main`.
+The complete `+rdphandoff2~lock6` ten-package set was built from fresh source and installed in disposable VM 2225. The source changes are in this repository.
 
 The VM tests confirmed that a second remote client can take control of the same desktop, cancel its login without disturbing the first client, and yield control back to a local console login. The interrupted-login test previously crashed the handover daemon. The lock5 change stopped that observed crash and left the inactive desktop locked after the connection ended. In the checked run, the current boot had no handover daemon restart or lock error.
 
 ## Open issue
 
-After the interrupted-login test, a new RDP connection appears to stall at the GDM login screen. The RDP handover reports that it is waiting, but the user's desktop does not resume. This is the next issue to diagnose and fix. The package is **not ready to install on the laptop**.
+An immediate reconnect after interrupted authentication had stalled at the GDM login screen. The lock6 change passed the targeted VM test and the complete clean-build test. The package set is **not ready to install on the laptop**. Physical AMD and Windows checks remain.
+
+On December 25, a repeat login accepted the password and cleared `LockedHint`, but left the original desktop inactive while the handover object remained waiting. Restarting only the user's `gnome-remote-desktop-handover.service` in the disposable VM completed the pending transfer. The same session, Shell, and editor processes survived, and the remote color bars appeared. This narrows the failure to handover state or notification handling in the running service. It is a diagnostic recovery, not a fix.
+
+Debug logging reproduced the race. The system handover object's `HandoverIsWaiting` property stayed true after a client was killed about 120 ms after submitting its password. The system removed the abandoned object at its 30 second timeout. A reconnect inside that window could leave the property true without a new change notification to the user daemon. Lock6 clears the property when `StartHandover` consumes it, allowing a later login to raise it again. The property was false after the interrupted login, and a reconnect within 16 seconds resumed the same session, Shell, and editor at 3440 × 1440. The handover service did not restart.
+
+The two-client VM run passed cancellation, takeover at 1920 × 1080, local reclaim, and disconnected lock. A further reconnect passed manual lock and unlock on the same transport, local reclaim, and synthetic color checks at maximum error 2/255. The current boot journal shows 9 RDP server starts, 11 graphics negotiations, zero crash records, zero handover restarts, and zero lock errors. These are virtual graphics results.
+
+With the complete fresh lock6 set installed, VM 2225 passed the same interrupted-login and immediate reconnect check. The desktop stayed locked after the interruption, new Mutter capture sessions were denied, the pending property reset to false, and the next login resumed the original session, Shell, and editor. Manual lock and unlock kept the remote transport, local login reclaimed the desktop, and the 3440 × 1440 synthetic color check had maximum channel error 2/255. The fresh boot journal had 6 RDP server starts, 7 graphics negotiations, zero crash records, zero handover restarts, and zero lock errors. `dpkg --audit` was clear.
 
 ## Activity right now
 
-There is no build or test client running. Four QEMU lab VMs are running, including the disposable lock5 target on port 2225. An idle VM is not an active test. Work was interrupted before the reconnect problem was resolved.
+Four QEMU lab VMs are running, including the disposable target on port 2225. No build or test client is active. The fresh build finished successfully. The ten archives are in `build/resolute/lock6-packages` with a verified `SHA256SUMS` manifest. VM 2225 passed `deploy-resolute audit --locked-rdp-lab` for all ten installed packages after reboot. The laptop's GNOME packages and configuration have not been changed.
 
 ## Next work
 
-1. Reproduce the stalled reconnect in VM 2225 and collect GDM, handover daemon, and session state at the same time.
-2. Fix the handover transition and rebuild the changed package set.
-3. Repeat interrupted-login, reconnect, local reclaim, lock, and two-client tests.
-4. Review the remaining security and display behavior before installing anything on the laptop.
+1. Review handover authorization, locked clipboard and file transfer behavior, and long duration reconnects.
+2. Test Windows mstsc and physical AMD graphics before installing anything on the laptop.
 
 The test plan is in `docs/TESTS.md`. The experiment notes are in `experiments/locked-rdp/README.md`. Test VMs and build artifacts are under `~/.local/share/rdp-lab` and `build/resolute`.
 

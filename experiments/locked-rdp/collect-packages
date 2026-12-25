@@ -18,7 +18,7 @@ while read -r source version; do
     esac
     mkdir "$tmp/$source-src"
     for name in "${names[@]}"; do
-        files=("$root/$source-src/${name}_${version}+rdphandoff2~lock3_"*.deb)
+        files=("$root/$source-src/${name}_${version}+rdphandoff2~lock6_"*.deb)
         [[ ${#files[@]} == 1 && -f ${files[0]} ]] || { echo "Missing or ambiguous package $name" >&2; exit 1; }
         cp "${files[0]}" "$tmp/$source-src/"
     done
