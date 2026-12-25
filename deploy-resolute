@@ -1,0 +1,231 @@
+#!/usr/bin/python3 -I
+"""Guarded Ubuntu 26.04 GNOME handoff installation and offline restoration."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+BASE = Path('/var/backups/rdp-handoff')
+GROUPS = {
+    'gdm3': ['gdm3', 'libgdm1', 'gir1.2-gdm-1.0'],
+    'mutter': ['libmutter-18-0', 'mutter-common', 'mutter-common-bin', 'gir1.2-mutter-18'],
+    'gnome-remote-desktop': ['gnome-remote-desktop'],
+}
+CONFIG = ['etc/gdm3/custom.conf', 'etc/gnome-remote-desktop/grd.conf',
+          'var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop']
+UNITS = [('systemctl', 'gnome-remote-desktop.service'),
+         ('systemctl', '--global', 'gnome-remote-desktop-handover.service')]
+os.environ.update(LC_ALL='C', PATH='/usr/sbin:/usr/bin:/sbin:/bin', NEEDRESTART_MODE='l')
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def out(*args):
+    return sp.check_output(args, text=True).strip()
+
+
+def run(*args, **kw):
+    sp.run(args, check=True, **kw)
+
+
+def active(unit):
+    return sp.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
+
+
+def versions():
+    pins = dict(line.split() for line in (ROOT / 'patches/resolute/versions').read_text().splitlines())
+    return {p: pins[group] for group, names in GROUPS.items() for p in names}
+
+
+def installed(name):
+    return out('dpkg-query', '-W', '-f=${Version} ${db:Status-Status}', name)
+
+
+def check_set(pins, suffix):
+    for name, version in pins.items():
+        actual = installed(name)
+        require(actual == version + suffix + ' installed', f'{name}: unexpected {actual}')
+
+
+def audit():
+    """Use current APT indexes. Never pin, hold or install updates."""
+    states = set()
+    for pkg, base in versions().items():
+        expected = base + '+rdphandoff1'
+        actual = installed(pkg)
+        candidate = re.search(r'Candidate: (\S+)', out('apt-cache', 'policy', pkg))[1]
+        if actual == expected + ' installed' and candidate == expected:
+            status = 'patched'
+        elif actual == base + ' installed' and candidate == base:
+            status = 'stock'
+        else:
+            status = 'review'
+        states.add(status)
+        print(f'{pkg}: {status} ({actual}, candidate {candidate})')
+    require(len(states) == 1 and 'review' not in states,
+            'Mixed packages or changed APT candidates. Review and rebuild before deployment.')
+
+
+def check_host():
+    require('VERSION_CODENAME=resolute' in Path('/etc/os-release').read_text()
+            and out('dpkg', '--print-architecture') == 'amd64', 'Requires Ubuntu 26.04 amd64')
+    require(not out('dpkg', '--audit'), 'Resolve outstanding package problems first.')
+    for line in out('loginctl', 'list-sessions', '--no-legend', '--no-pager').splitlines():
+        sid = line.split()[0]
+        if out('loginctl', 'show-session', sid, '-p', 'Type', '--value') in ('wayland', 'x11'):
+            require(out('loginctl', 'show-session', sid, '-p', 'Class', '--value') == 'greeter',
+                    'Graphical session present. Save work and sign out before proceeding.')
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def validate(path, name, ver, sha):
+    require(digest(path) == sha, f'Checksum mismatch: {name}')
+    require(out('dpkg-deb', '-f', path, 'Package') == name and
+            out('dpkg-deb', '-f', path, 'Version') == ver and
+            out('dpkg-deb', '-f', path, 'Architecture') in ('all', 'amd64'),
+            f'Package metadata mismatch: {name}')
+
+
+def prepare(src, pins, folder):
+    manifest = {}
+    for line in (src / 'SHA256SUMS').read_text().splitlines():
+        sha, filename = line.split()
+        manifest[filename] = sha
+    old, new = folder / 'stock', folder / 'patched'
+    old.mkdir()
+    new.mkdir()
+    for name, version in pins.items():
+        candidate, = src.glob(f'*-src/{name}_*.deb')
+        dest = new / candidate.name
+        shutil.copyfile(candidate, dest)
+        validate(dest, name, version + '+rdphandoff1', manifest[str(candidate.relative_to(src))])
+        info = out('apt-cache', 'show', f'{name}={version}')
+        filename = Path(re.search(r'^Filename: (.+)$', info, re.M)[1]).name
+        sha = re.search(r'^SHA256: (\w+)$', info, re.M)[1]
+        cache = Path('/var/cache/apt/archives') / filename
+        if cache.is_file() and digest(cache) == sha:
+            shutil.copyfile(cache, old / filename)
+        else:
+            run('apt-get', 'download', f'{name}={version}', cwd=old)
+        validate(old / filename, name, version, sha)
+    require(len(list(old.glob('*.deb'))) == len(pins), 'Incomplete stock archive')
+
+
+def transaction(directory, names, apply=False):
+    args = ['apt-get', '--no-remove', '--allow-downgrades', '--no-download',
+            'install', *sorted(directory.glob('*.deb'))]
+    plan = out(*args, '-s')
+    selected = set(re.findall(r'^Inst ([^ :]+)', plan, re.M))
+    require(selected == set(names) and not re.search(r'^Remv ', plan, re.M),
+            'Unexpected APT plan:\n' + plan)
+    if apply and names:
+        run('dpkg', '--install', *sorted(directory.glob('*.deb')), env={**os.environ, 'DEBIAN_FRONTEND': 'noninteractive'})
+
+
+def auto_flags(state):
+    auto = state['auto']
+    manual = sorted(set(state['pins']) - set(auto))
+    for mode, names in [('auto', auto), ('manual', manual)]:
+        if names:
+            run('apt-mark', mode, *names)
+
+
+def install(src, account):
+    pins = versions()
+    audit()
+    check_set(pins, '')
+    require(sys.stdin.isatty(), 'Use a terminal for the gateway password.')
+    require(re.fullmatch('[A-Za-z0-9_.-]+', account), 'Invalid gateway username')
+    require(shutil.which('pkexec') and shutil.which('openssl'), 'Missing pkexec or openssl')
+    require(active('ssh') or active('ssh.socket'), 'Verify SSH recovery first.')
+    require(not active('gnome-remote-desktop') and not out('ss', '-Hlnt', 'sport = :3389'),
+            'Existing RDP listener detected.')
+    for *ctl, unit in UNITS:
+        status = sp.run([*ctl, 'is-enabled', unit], text=True, capture_output=True)
+        require(status.stdout.strip() == 'disabled', f'{unit} must initially be disabled')
+    held = set(out('apt-mark', 'showhold').split())
+    require(not held.intersection(pins), 'Package hold detected')
+    BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(not BASE.is_symlink() and BASE.stat().st_uid == 0 and
+            not BASE.stat().st_mode & 0o077, 'Backup directory must be private to root')
+    folder = Path(tempfile.mkdtemp(dir=BASE))
+    prepare(src.resolve(), pins, folder)
+    transaction(folder / 'patched', pins)
+    auto = set(out('apt-mark', 'showauto').split())
+    state = dict(pins=pins, auto=sorted(auto.intersection(pins)))
+    files = [p for p in CONFIG if os.path.lexists('/' + p)]
+    run('tar', '--acls', '--xattrs', '-cpf', folder / 'config.tar', '-C', '/', *files)
+    (folder / 'state.json').write_text(json.dumps(state))
+    shutil.copyfile(__file__, folder / 'deploy-resolute')
+    (folder / 'deploy-resolute').chmod(0o700)
+    paths = [folder / 'config.tar', folder / 'state.json', *sorted((folder / 'stock').glob('*.deb'))]
+    (folder / 'SHA256SUMS').write_text(''.join(f'{digest(p)}  {p.relative_to(folder)}\n' for p in paths))
+    print(f'Recovery command: sudo {folder}/deploy-resolute rollback', flush=True)
+    transaction(folder / 'patched', pins, apply=True)
+    check_set(pins, '+rdphandoff1')
+    auto_flags(state)
+    run('bash', ROOT / 'setup-gnome-handoff.sh', '--defer-restart', account)
+    print('Installation staged. Reboot to load all three components.')
+
+
+def rollback():
+    require(ROOT.parent == BASE and ROOT.stat().st_uid == 0 and
+            not ROOT.stat().st_mode & 0o077, 'Run the copy inside the root backup directory.')
+    run('sha256sum', '-c', 'SHA256SUMS', cwd=ROOT)
+    state = json.loads((ROOT / 'state.json').read_text())
+    changes = []
+    for p, v in state['pins'].items():
+        actual = installed(p)
+        if actual != v + ' installed':
+            require(actual == v + '+rdphandoff1 installed', f'Refusing to replace unrelated update to {p}')
+            changes.append(p)
+    transaction(ROOT / 'stock', changes)
+    for *ctl, unit in UNITS:
+        run(*ctl, 'disable', unit)
+    run('systemctl', 'stop', 'gnome-remote-desktop.service')
+    transaction(ROOT / 'stock', changes, apply=True)
+    check_set(state['pins'], '')
+    auto_flags(state)
+    saved = Path(tempfile.mkdtemp(dir=ROOT, prefix='replaced-'))
+    for path in CONFIG:
+        current = Path('/') / path
+        if os.path.lexists(current):
+            shutil.move(current, saved / current.name)
+    run('tar', '--acls', '--xattrs', '-xpf', ROOT / 'config.tar', '-C', '/')
+    run('systemctl', 'daemon-reload')
+    print('Original GNOME packages and configuration restored. Reboot to finish.')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest='action', required=True)
+    setup = actions.add_parser('install')
+    setup.add_argument('packages', type=Path)
+    setup.add_argument('username')
+    actions.add_parser('rollback')
+    actions.add_parser('audit')
+    opts = parser.parse_args()
+    if opts.action == 'audit':
+        audit()
+        sys.exit(0)
+    require(os.geteuid() == 0, 'Run with sudo from a tested SSH or text console.')
+    os.umask(0o077)
+    check_host()
+    if opts.action == 'install':
+        install(opts.packages, opts.username)
+    else:
+        rollback()

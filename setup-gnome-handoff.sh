@@ -1,11 +1,15 @@
 #!/bin/bash
 # Configure an Ubuntu machine (with the patched mutter/gdm3/gnome-remote-desktop
 # packages installed) for local <-> RDP console session handoff. Run as root.
-# Usage: setup-gnome-handoff.sh [--defer-restart] <rdp-gateway-user> <rdp-gateway-password>
+# Usage: setup-gnome-handoff.sh [--defer-restart] <rdp-gateway-user>  # interactive password prompt
 set -euo pipefail
 defer_restart=false
 if [[ ${1:-} == --defer-restart ]]; then defer_restart=true; shift; fi
-GW_USER=${1:?gateway user}; GW_PASS=${2:?gateway password}
+GW_USER=${1:?gateway user}
+if [[ $# != 1 || ! -t 0 ]]; then
+  echo "Supply only the gateway username and run in a terminal for the password prompt." >&2
+  exit 2
+fi
 . /etc/os-release
 grd=(grdctl --system)
 if [[ ${VERSION_CODENAME:-} == resolute ]]; then
@@ -45,7 +49,7 @@ if [ ! -e "$KEY" ]; then
 fi
 "${grd[@]}" rdp set-tls-key "$KEY"
 "${grd[@]}" rdp set-tls-cert "$CRT"
-"${grd[@]}" rdp set-credentials "$GW_USER" "$GW_PASS"
+"${grd[@]}" rdp set-credentials "$GW_USER"
 "${grd[@]}" rdp enable
 systemctl enable --now gnome-remote-desktop.service
 

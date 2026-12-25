@@ -54,4 +54,4 @@ All three runs returned to the original console resolution with the same session
 
 The per-user setup helper checks the effective setting before writing. It leaves desktop startup alone when already configured. These results apply to the GNOME 50 test guest, and the workaround does not repair an already stuck session.
 
-These tests do not establish the cause of the original Windows discoloration. Windows mstsc, AMD encoding, fractional scaling, ten-cycle endurance, invalid login handling, competing users and mid-authentication network failure remain untested.
+These tests do not establish the cause of the original Windows discoloration. Windows mstsc, AMD encoding, fractional scaling, competing users and mid-authentication network failure remain untested here. See the [subsequent reliability trial](reliability.md) for repeated handoffs and login rejection.

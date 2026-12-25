@@ -8,7 +8,7 @@ This fork tracks [westonfw's GNOME 50 port](https://github.com/westonfw/gdm-rdp-
 
 Start with the [evaluation plan](docs/evaluation.md) and [acceptance tests](docs/TESTS.md). Run `./test/check-resolute` on an unpatched reference host to compare package versions and check script syntax and patch structure. This does not build or install packages.
 
-**Use disposable VMs for the upstream installation and test instructions below.** The setup script rewrites GDM configuration, starts system RDP and normally restarts the display manager. Its password arguments may be visible in process listings or shell history. Use throwaway lab credentials only.
+**Use disposable VMs for the upstream installation and test instructions below.** The setup script rewrites GDM configuration, starts system RDP and normally restarts the display manager. The installer now asks for the gateway password in a terminal. The upstream VM test helpers still pass disposable test credentials in command arguments. Use throwaway lab credentials only.
 
 ### Per-user setup for Ubuntu 26.04
 
@@ -23,6 +23,10 @@ Before the first remote login, run the following in the target user's session wi
 This changes only the user's GNOME startup view. Activities remains available with Super. The preference takes effect on a **new GNOME session**. Disconnecting and reconnecting to a clipped session keeps the old state. Save work before signing out. To restore a previously enabled overview, run `gsettings set org.gnome.shell start-in-overview true`, or use `gsettings reset org.gnome.shell start-in-overview` to inherit the distribution default.
 
 The setting alone does not enable session takeover. The three patched packages and system login configuration below are still required.
+
+## Installation and recovery trial
+
+See the [13-cycle reliability report](docs/reliability.md) for memory growth and network test results. For Ubuntu 26.04 use the [guarded deployment and offline recovery procedure](docs/deployment.md) in a VM. The direct upstream package commands below omit the recovery backup. Run `./deploy-resolute audit` after refreshing APT indexes to check the installed packages against the pinned versions and current update candidates.
 
 ## Upstream documentation
 
@@ -59,7 +63,7 @@ sudo apt install \
   "$BUILD_ROOT"/mutter-src/{libmutter-18-0,gir1.2-mutter-18,mutter-common,mutter-common-bin}_*.deb \
   "$BUILD_ROOT"/gdm3-src/{gdm3,libgdm1,gir1.2-gdm-1.0}_*.deb \
   "$BUILD_ROOT"/gnome-remote-desktop-src/gnome-remote-desktop_*.deb
-sudo ./setup-gnome-handoff.sh --defer-restart <rdp-gateway-user> <rdp-gateway-password>
+sudo ./setup-gnome-handoff.sh --defer-restart <rdp-gateway-user>
 ```
 
 The setup command configures remote login and defers the explicit service
@@ -255,7 +259,7 @@ session when none does. **GDM reads `custom.conf` only at startup:** restart gdm
 sudo apt install ./mutter-src/{libmutter-14-0,mutter-common,mutter-common-bin,gir1.2-mutter-14}_*.deb \
                  ./gdm3-src/{gdm3,libgdm1,gir1.2-gdm-1.0}_*.deb ./gnome-remote-desktop-src/gnome-remote-desktop_*.deb
 sudo apt-mark hold libmutter-14-0 mutter-common mutter-common-bin gir1.2-mutter-14 gdm3 libgdm1 gir1.2-gdm-1.0 gnome-remote-desktop
-sudo ./setup-gnome-handoff.sh <rdp-gateway-user> <rdp-gateway-password>   # then reboot
+sudo ./setup-gnome-handoff.sh <rdp-gateway-user>   # then reboot
 ```
 RDP clients connect to port 3389 with the gateway credentials, then log in as themselves on the remote GDM screen.
 The client must support server redirection (mstsc, FreeRDP 3, Remmina) and the RDP Graphics Pipeline (GFX).

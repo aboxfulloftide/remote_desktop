@@ -1,6 +1,6 @@
 # Handoff acceptance tests
 
-These are proposed tests. No results have been recorded for the patched stack.
+See [initial results](vm-results.md) and [reliability and recovery](reliability.md) for the VM runs. Physical Windows and AMD checks remain separate.
 
 Use default Windows mstsc settings on a 3440 × 1440 display. Record Windows version, HDR and client scaling, Ubuntu package versions, GPU driver and negotiated codec if available. Use synthetic data. Exclude passwords and personal screen content from logs.
 

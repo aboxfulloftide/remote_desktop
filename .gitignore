@@ -4,3 +4,6 @@
 /shots/
 # Locally built Resolute binary packages
 /build/resolute/
+
+# Python test imports
+__pycache__/
