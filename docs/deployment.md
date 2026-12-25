@@ -2,6 +2,27 @@
 
 This is the lab procedure for a stock amd64 Ubuntu 26.04 machine. It changes the display manager, compositor and RDP service. It does not change the firewall or enable SSH. Use a trusted LAN, a separate client with working SSH and sudo, and an independent disk snapshot or backup. Save work first. A package installation can interrupt the graphical session.
 
+## Check the package plan before signing out
+
+Run this as the desktop user from a trusted checkout with the built packages.
+Choose a new output directory for each run.
+
+```sh
+./deploy-resolute preflight build/resolute/packages build/resolute/stock
+```
+
+This checks the installed versions and APT candidates, verifies the eight
+patched packages, downloads any missing stock packages and simulates the
+installation. It saves verified stock archives only after simulation succeeds.
+It does not test a login or save system configuration. The regular build
+excludes the [experimental lock changes](../experiments/locked-rdp/README.md).
+A successful simulation does not qualify those changes for live use.
+
+To reuse the archives during installation, append
+`--stock-cache build/resolute/stock` to the install command. The wrapper
+checks each copy against APT metadata again and stops if any file is
+missing or invalid. Keep the independent backup and SSH recovery path.
+
 ## Prepare
 
 1. From the desktop account run `./setup-handoff-user.sh --check`. If needed, run `./setup-handoff-user.sh --apply`. Record the previous setting.

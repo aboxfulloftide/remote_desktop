@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import io
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -46,6 +47,32 @@ class DeploymentTests(unittest.TestCase):
                     patch.object(module, 'run') as run, self.assertRaises(SystemExit):
                 module.transaction(file.parent, ['gdm3'], apply=True)
             run.assert_not_called()
+
+    def test_cache_is_revalidated_without_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / 'gdm3-src'
+            src.mkdir()
+            candidate = src / 'gdm3_test.deb'
+            candidate.write_bytes(b'patched')
+            (root / 'SHA256SUMS').write_text(f'{module.digest(candidate)}  gdm3-src/{candidate.name}\n')
+            (root / 'original.deb').write_bytes(b'wrong stock package')
+
+            def fake(*cmd):
+                if cmd[0] == 'apt-cache':
+                    return 'Filename: pool/original.deb\nSHA256: ' + '0' * 64
+                return {'Package': 'gdm3', 'Version': '1+rdphandoff1',
+                        'Architecture': 'amd64'}[cmd[-1]]
+
+            with patch.object(module, 'out', fake), patch.object(module, 'run') as run, \
+                    self.assertRaisesRegex(SystemExit, 'Checksum mismatch'):
+                module.prepare(root, {'gdm3': '1'}, root, root)
+            run.assert_not_called()
+
+    def test_preflight_rejects_root(self):
+        with patch.object(module.os, 'geteuid', return_value=0), \
+                self.assertRaisesRegex(SystemExit, 'without sudo'):
+            module.preflight(file.parent, file.parent)
 
     def test_corrupt_archive(self):
         with self.assertRaisesRegex(SystemExit, 'Checksum mismatch'):

@@ -100,7 +100,7 @@ def validate(path, name, ver, sha):
             f'Package metadata mismatch: {name}')
 
 
-def prepare(src, pins, folder):
+def prepare(src, pins, folder, stock_cache=None):
     manifest = {}
     for line in (src / 'SHA256SUMS').read_text().splitlines():
         sha, filename = line.split()
@@ -117,7 +117,11 @@ def prepare(src, pins, folder):
         filename = Path(re.search(r'^Filename: (.+)$', info, re.M)[1]).name
         sha = re.search(r'^SHA256: (\w+)$', info, re.M)[1]
         cache = Path('/var/cache/apt/archives') / filename
-        if cache.is_file() and digest(cache) == sha:
+        if stock_cache is not None:
+            cache = stock_cache / filename
+            require(cache.is_file(), f'Missing staged archive: {filename}')
+            shutil.copyfile(cache, old / filename)
+        elif cache.is_file() and digest(cache) == sha:
             shutil.copyfile(cache, old / filename)
         else:
             run('apt-get', 'download', f'{name}={version}', cwd=old)
@@ -144,7 +148,22 @@ def auto_flags(state):
             run('apt-mark', mode, *names)
 
 
-def install(src, account):
+def preflight(src, destination):
+    require(os.geteuid() != 0, 'Run preflight as your desktop user without sudo.')
+    pins = versions()
+    audit()
+    check_set(pins, '')
+    require(not destination.exists(), 'Choose a new preflight directory.')
+    with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+        folder = Path(staging)
+        prepare(src.resolve(), pins, folder)
+        transaction(folder / 'patched', pins)
+        (folder / 'stock').rename(destination)
+    print(f'APT simulation passed. Verified stock packages saved in {destination}.')
+    print('No installation or configuration backup was performed.')
+
+
+def install(src, account, stock_cache=None):
     pins = versions()
     audit()
     check_set(pins, '')
@@ -163,7 +182,7 @@ def install(src, account):
     require(not BASE.is_symlink() and BASE.stat().st_uid == 0 and
             not BASE.stat().st_mode & 0o077, 'Backup directory must be private to root')
     folder = Path(tempfile.mkdtemp(dir=BASE))
-    prepare(src.resolve(), pins, folder)
+    prepare(src.resolve(), pins, folder, stock_cache)
     transaction(folder / 'patched', pins)
     auto = set(out('apt-mark', 'showauto').split())
     state = dict(pins=pins, auto=sorted(auto.intersection(pins)))
@@ -216,9 +235,16 @@ if __name__ == '__main__':
     setup = actions.add_parser('install')
     setup.add_argument('packages', type=Path)
     setup.add_argument('username')
+    setup.add_argument('--stock-cache', type=Path)
+    trial = actions.add_parser('preflight')
+    trial.add_argument('packages', type=Path)
+    trial.add_argument('destination', type=Path)
     actions.add_parser('rollback')
     actions.add_parser('audit')
     opts = parser.parse_args()
+    if opts.action == 'preflight':
+        preflight(opts.packages, opts.destination.resolve())
+        sys.exit(0)
     if opts.action == 'audit':
         audit()
         sys.exit(0)
@@ -226,6 +252,6 @@ if __name__ == '__main__':
     os.umask(0o077)
     check_host()
     if opts.action == 'install':
-        install(opts.packages, opts.username)
+        install(opts.packages, opts.username, opts.stock_cache)
     else:
         rollback()
