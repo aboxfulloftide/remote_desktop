@@ -37,6 +37,15 @@ The display remained at 3440×1440 at 60 Hz, the local seat showed the
 greeter and the handover service reported zero restarts. This run used
 virtual graphics.
 
+### Remote login after reboot with Windows mstsc
+
+The patched VM booted at 16:20:29 UTC on December 25, 2026. Only the
+local greeter occupied seat0 before the Windows connection. The remote
+greeter negotiated RDP at 16:21:14 UTC, followed by the first graphical
+user login at 16:21:27 UTC. Session 5 had a single 3440×1440 remote
+display at 60 Hz and 100% scaling. The local seat stayed on the greeter.
+No local desktop login or approval was needed.
+
 ## Open issues before deployment
 
 - Scope the exception to screen locking and a specific authenticated
