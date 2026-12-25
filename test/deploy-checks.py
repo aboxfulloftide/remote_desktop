@@ -42,7 +42,8 @@ class DeploymentTests(unittest.TestCase):
             self.audit(mixed=True)
 
     def test_lab_packages_require_explicit_selection(self):
-        pins = module.versions()
+        pins = module.versions(module.LOCK_LAB)
+        self.assertEqual(set(pins) - set(module.versions()), {'gnome-shell', 'gnome-shell-common'})
 
         def fake(*cmd):
             ver = pins[cmd[-1]] + module.LOCK_LAB
@@ -52,6 +53,18 @@ class DeploymentTests(unittest.TestCase):
             module.audit(module.LOCK_LAB)
             with self.assertRaises(SystemExit):
                 module.audit()
+
+    def test_mixed_shell_rejected(self):
+        pins = module.versions(module.LOCK_LAB)
+
+        def fake(*cmd):
+            pkg = cmd[-1]
+            ver = pins[pkg] + ('' if pkg == 'gnome-shell-common' else module.LOCK_LAB)
+            return ver + ' installed' if cmd[0] == 'dpkg-query' else 'Candidate: ' + ver
+
+        with patch.object(module, 'out', fake), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(SystemExit, 'Mixed packages'):
+            module.audit(module.LOCK_LAB)
 
     def test_lab_install_refuses_physical_machine(self):
         with patch.object(module.sp, 'run', return_value=module.sp.CompletedProcess([], 1)), \

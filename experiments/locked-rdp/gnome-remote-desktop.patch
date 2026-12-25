@@ -13,3 +13,38 @@
      {
        uint32_t os_major_type =
          freerdp_settings_get_uint32 (rdp_settings, FreeRDP_OsMajorType);
+--- a/src/grd-daemon-handover.c
++++ b/src/grd-daemon-handover.c
+@@ -433,7 +433,32 @@
+ on_session_stopped (GrdSession        *session,
+                     GrdDaemonHandover *daemon_handover)
+ {
++  /* A lost transport must not leave an unlocked desktop behind the
++   * greeter. A real console reclaim has already activated the session.
++   * Never select a different user's session or act on a replacement. */
++  if (daemon_handover->local_client && daemon_handover->session == session)
++    {
++      g_autofree char *id = get_session_id ();
++      g_autofree char *seat = NULL;
++      g_autoptr (GError) error = NULL;
++      g_autoptr (GVariant) reply = NULL;
++      GDBusConnection *bus =
++        g_application_get_dbus_connection (G_APPLICATION (daemon_handover));
++
++      if (bus && id && sd_session_get_seat (id, &seat) >= 0 &&
++          g_str_equal (seat, "seat0") && sd_session_is_active (id) == 0)
++        {
++          reply = g_dbus_connection_call_sync (
++            bus, "org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
++            "org.gnome.ScreenSaver", "Lock", NULL, G_VARIANT_TYPE_UNIT,
++            G_DBUS_CALL_FLAGS_NO_AUTO_START, 1500, NULL, &error);
++          if (!reply)
++            g_warning ("[DaemonHandover] Lock after disconnect failed: %s",
++                       error->message);
++        }
++    }
++
+   if (!daemon_handover->local_client && grd_is_remote_login ())
+     grd_session_manager_call_logout_sync ();
+
+   uninhibit_sleep (daemon_handover);

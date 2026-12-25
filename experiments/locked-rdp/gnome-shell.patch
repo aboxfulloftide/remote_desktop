@@ -1,0 +1,16 @@
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -148,7 +148,12 @@
+             remoteAccessController.uninhibit_remote_access();
+             _remoteAccessInhibited = false;
+         } else if (!sessionMode.allowScreencast && !_remoteAccessInhibited) {
+-            remoteAccessController.inhibit_remote_access();
++            if (sessionMode.currentMode === 'unlock-dialog' &&
++                sessionMode.isLocked &&
++                typeof remoteAccessController.inhibit_for_lock === 'function')
++                remoteAccessController.inhibit_for_lock();
++            else
++                remoteAccessController.inhibit_remote_access();
+             _remoteAccessInhibited = true;
+         }
+     }

@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 STANDARD = '+rdphandoff1'
-LOCK_LAB = '+rdphandoff2~lock1'
+LOCK_LAB = '+rdphandoff2~lock3'
 BASE = Path('/var/backups/rdp-handoff')
 GROUPS = {
     'gdm3': ['gdm3', 'libgdm1', 'gir1.2-gdm-1.0'],
@@ -44,9 +44,14 @@ def active(unit):
     return sp.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
 
 
-def versions():
+def versions(suffix=STANDARD):
     pins = dict(line.split() for line in (ROOT / 'patches/resolute/versions').read_text().splitlines())
-    return {p: pins[group] for group, names in GROUPS.items() for p in names}
+    result = {p: pins[group] for group, names in GROUPS.items() for p in names}
+    if suffix == LOCK_LAB:
+        source, version = (ROOT / 'experiments/locked-rdp/versions').read_text().split()
+        require(source == 'gnome-shell', 'Invalid GNOME Shell source pin')
+        result.update({'gnome-shell': version, 'gnome-shell-common': version})
+    return result
 
 
 def installed(name):
@@ -62,7 +67,7 @@ def check_set(pins, suffix):
 def audit(suffix=STANDARD):
     """Use current APT indexes. Never pin, hold or install updates."""
     states = set()
-    for pkg, base in versions().items():
+    for pkg, base in versions(suffix).items():
         expected = base + suffix
         actual = installed(pkg)
         candidate = re.search(r'Candidate: (\S+)', out('apt-cache', 'policy', pkg))[1]
@@ -152,8 +157,8 @@ def auto_flags(state):
 
 def preflight(src, destination, suffix=STANDARD):
     require(os.geteuid() != 0, 'Run preflight as your desktop user without sudo.')
-    pins = versions()
-    audit()
+    pins = versions(suffix)
+    audit(suffix)
     check_set(pins, '')
     require(not destination.exists(), 'Choose a new preflight directory.')
     with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
@@ -169,8 +174,8 @@ def install(src, account, stock_cache=None, suffix=STANDARD):
     if suffix == LOCK_LAB:
         require(sp.run(['systemd-detect-virt', '--vm', '--quiet']).returncode == 0,
                 'The lock experiment is restricted to a test VM.')
-    pins = versions()
-    audit()
+    pins = versions(suffix)
+    audit(suffix)
     check_set(pins, '')
     require(sys.stdin.isatty(), 'Use a terminal for the gateway password.')
     require(re.fullmatch('[A-Za-z0-9_.-]+', account), 'Invalid gateway username')
@@ -203,7 +208,7 @@ def install(src, account, stock_cache=None, suffix=STANDARD):
     check_set(pins, suffix)
     auto_flags(state)
     run('bash', ROOT / 'setup-gnome-handoff.sh', '--defer-restart', account)
-    print('Installation staged. Reboot to load all three components.')
+    print('Installation staged. Reboot to load the new packages.')
 
 
 def rollback():

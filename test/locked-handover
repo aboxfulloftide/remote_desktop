@@ -2,6 +2,11 @@
 # Run as the desktop user over SSH while the test VM is remotely locked.
 set -euo pipefail
 export LC_ALL=C
+case "$#:${1:-}" in
+    0:) state=connected ;;
+    1:--disconnected) state=disconnected ;;
+    *) echo "Usage: locked-handover [--disconnected]" >&2; exit 2 ;;
+esac
 sid=$("$(dirname "$0")/graphical-sessions" seat0)
 [[ -n $sid && $sid != *$'\n'* ]] || { echo "Expected one desktop on seat0" >&2; exit 1; }
 check_locked() {
@@ -13,7 +18,11 @@ check_locked() {
 }
 check_locked
 connection=$(ss -Htn state established sport = :3389 | awk '{print $3, $4}')
-[[ -n $connection && $connection != *$'\n'* ]] || { echo 'Expected one active RDP transport' >&2; exit 1; }
+if [[ $state == disconnected ]]; then
+    [[ -z $connection ]] || { echo 'RDP transport still connected' >&2; exit 1; }
+else
+    [[ -n $connection && $connection != *$'\n'* ]] || { echo 'Expected one active RDP transport' >&2; exit 1; }
+fi
 for api in ScreenCast RemoteDesktop; do
     name=org.gnome.Mutter.$api
     args=()
@@ -27,4 +36,4 @@ for api in ScreenCast RemoteDesktop; do
 done
 check_locked
 [[ $(ss -Htn state established sport = :3389 | awk '{print $3, $4}') == "$connection" ]]
-echo "PASS: desktop $sid locked, greeter active, RDP connected and new Mutter sessions denied"
+echo "PASS: desktop $sid locked, greeter active, RDP $state and new Mutter sessions denied"

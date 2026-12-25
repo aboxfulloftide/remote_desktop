@@ -25,6 +25,18 @@ established transport and rejection of new Mutter sessions. Compare the
 socket before and after unlock separately and inspect the client display.
 The check expects the default guest port 3389.
 
+For the lock trial, also test a normal stop-sharing request while the remote
+desktop is unlocked. In the disposable VM, invoke the standard Mutter
+`inhibit_remote_access()` followed by `uninhibit_remote_access()` from
+a test Shell extension. The existing RDP transport must terminate, the
+local greeter must remain foreground and the desktop must require a new
+authentication. Disable and remove the test extension after the check.
+Run `./test/locked-handover --disconnected` over SSH before starting
+another connection. Repeat after closing the client on an unlocked
+desktop. A greeter alone does not prove the background desktop locked.
+Finally, sign in locally during a connection and verify the foreground
+desktop stays unlocked after the handover daemon releases the transport.
+
 ## Physical AMD and Windows checks
 
 - Confirm one usable remote output at 3440 × 1440 with no second desktop or inaccessible windows. On reclaim verify 2560 × 1600 at 165 Hz with the original fractional scaling and working keyboard and pointer.
@@ -46,3 +58,17 @@ On a system with Pillow, run `python3 test/color-bars.py --capture screenshot.pn
 2. Check the startup preference in the target account, apply the per-user workaround if needed and reboot the guest. Do not sign in through its console.
 3. Use a 3440 × 1440 client. Log in at GDM, confirm `gdctl show` lists a single virtual monitor at that resolution and check for the user session's GNOME Shell startup completion message. A correct mode alone is insufficient.
 4. Measure the screenshot, then verify console reclaim preserves the session ID and restores the physical display. Repeat from saved 1280 × 800 and 2560 × 1080 console configurations. Repeat once with console login first.
+
+### Standalone AMD codec check
+
+Run `./test/vaapi-ultrawide /dev/dri/renderD128` with FFmpeg and ffprobe
+available. Select the render node for the intended GPU. It generates
+180 synthetic frames at 3440×1440, encodes them using H.264 High with
+VA-API, decodes them and reports the minimum per-frame PSNR against
+the original bars. It does not read the desktop or measure live RDP.
+
+On December 25, 2026, the Radeon 8060S with Mesa 26.2.4 and FFmpeg
+8.0.1 completed two runs with all 180 frames and minimum PSNR 66.27 dB.
+The source rate of 60 Hz is input metadata. This check does not establish
+real-time throughput, render-node access after switching seats, or Windows
+color stability.

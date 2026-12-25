@@ -6,11 +6,14 @@ shift
 suffix=+rdphandoff1
 if [[ ${1:-} == --locked-rdp-lab ]]; then
   trial=$(realpath "$(dirname "$0")/experiments/locked-rdp")
-  suffix=+rdphandoff2~lock1
+  suffix=+rdphandoff2~lock3
   shift
 fi
 packages=("$@")
-if (( ! $# )); then packages=(mutter gdm3 gnome-remote-desktop); fi
+if (( ! $# )); then
+  packages=(mutter gdm3 gnome-remote-desktop)
+  if [[ $suffix != +rdphandoff1 ]]; then packages+=(gnome-shell); fi
+fi
 
 . /etc/os-release
 case "${ID}/${VERSION_CODENAME}" in
@@ -26,12 +29,21 @@ build_root=${BUILD_ROOT:-"$HOME/build"}
 mkdir -p "$build_root"
 build_root=$(realpath "$build_root")
 for pkg in "${packages[@]}"; do
-  case "$pkg" in mutter|gdm3|gnome-remote-desktop) ;; *) echo "Unknown package: $pkg" >&2; exit 1 ;; esac
-  patch_file="$patches/$pkg-rdp-session-handoff.patch"
-  [[ -r "$patch_file" ]]
+  case "$pkg" in
+    mutter|gdm3|gnome-remote-desktop)
+      patch_file="$patches/$pkg-rdp-session-handoff.patch"
+      [[ -r "$patch_file" ]]
+      pins=$patches/versions
+      ;;
+    gnome-shell)
+      [[ $suffix != +rdphandoff1 ]] || { echo "GNOME Shell requires --locked-rdp-lab" >&2; exit 1; }
+      pins=$trial/versions
+      ;;
+    *) echo "Unknown package: $pkg" >&2; exit 1 ;;
+  esac
   spec=$pkg
   if [[ $VERSION_CODENAME == resolute ]]; then
-    version=$(awk -v pkg="$pkg" '$1 == pkg { print $2 }' "$patches/versions")
+    version=$(awk -v pkg="$pkg" '$1 == pkg { print $2 }' "$pins")
     [[ -n $version ]]
     spec="$pkg=$version"
   fi
@@ -50,7 +62,9 @@ for pkg in "${packages[@]}"; do
   if [[ $VERSION_CODENAME == resolute ]]; then
     [[ $(dpkg-parsechangelog -S Version) == "$version" ]]
   fi
-  patch --batch --forward --fuzz=0 -p1 < "$patch_file"
+  if [[ $pkg != gnome-shell ]]; then
+    patch --batch --forward --fuzz=0 -p1 < "$patch_file"
+  fi
   if [[ $suffix != +rdphandoff1 ]]; then
     patch --batch --forward --fuzz=0 -p1 < "$trial/$pkg.patch"
   fi

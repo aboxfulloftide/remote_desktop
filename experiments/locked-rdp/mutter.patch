@@ -8,7 +8,7 @@
 
  #include "backends/meta-dbus-session-manager.h"
 
-@@ -487,6 +488,74 @@
+@@ -487,14 +488,83 @@
    return g_hash_table_lookup (priv->sessions, session_id);
  }
 
@@ -81,9 +81,11 @@
 +}
 +
  void
- meta_dbus_session_manager_inhibit (MetaDbusSessionManager *session_manager)
+-meta_dbus_session_manager_inhibit (MetaDbusSessionManager *session_manager)
++meta_dbus_session_manager_inhibit (MetaDbusSessionManager *session_manager,
++                                   gboolean                screen_lock)
  {
-@@ -494,7 +563,7 @@
+   MetaDbusSessionManagerPrivate *priv =
      meta_dbus_session_manager_get_instance_private (session_manager);
 
    priv->inhibit_count++;
@@ -92,14 +94,105 @@
      {
        GHashTableIter iter;
        gpointer key, value;
-@@ -503,6 +572,10 @@
+@@ -503,6 +573,10 @@
        while (g_hash_table_iter_next (&iter, &key, &value))
          {
            MetaDbusSession *session = META_DBUS_SESSION (value);
 +
-+          if (priv->inhibit_count == 1 &&
++          if (screen_lock && priv->inhibit_count == 1 &&
 +              is_existing_handover (session_manager, session))
 +            continue;
 
            g_hash_table_iter_steal (&iter);
            meta_dbus_session_close (session);
+--- a/src/backends/meta-dbus-session-manager.h
++++ b/src/backends/meta-dbus-session-manager.h
+@@ -45,7 +45,8 @@
+ MetaDbusSession * meta_dbus_session_manager_get_session (MetaDbusSessionManager *session_manager,
+                                                          const char             *session_id);
+
+-void meta_dbus_session_manager_inhibit (MetaDbusSessionManager *session_manager);
++void meta_dbus_session_manager_inhibit (MetaDbusSessionManager *session_manager,
++                                        gboolean                screen_lock);
+
+ void meta_dbus_session_manager_uninhibit (MetaDbusSessionManager *session_manager);
+
+--- a/src/backends/meta-remote-access-controller.c
++++ b/src/backends/meta-remote-access-controller.c
+@@ -142,15 +142,9 @@
+                  handle);
+ }
+
+-/**
+- * meta_remote_access_controller_inhibit_remote_access:
+- * @controller: a #MetaRemoteAccessController
+- *
+- * Inhibits remote access sessions from being created and running. Any active
+- * remote access session will be terminated.
+- */
+-void
+-meta_remote_access_controller_inhibit_remote_access (MetaRemoteAccessController *controller)
++static void
++inhibit_sessions (MetaRemoteAccessController *controller,
++                  gboolean                    screen_lock)
+ {
+   GList *l;
+
+@@ -158,8 +152,34 @@
+     {
+       MetaDbusSessionManager *session_manager = l->data;
+
+-      meta_dbus_session_manager_inhibit (session_manager);
++      meta_dbus_session_manager_inhibit (session_manager, screen_lock);
+     }
++}
++
++/**
++ * meta_remote_access_controller_inhibit_remote_access:
++ * @controller: a #MetaRemoteAccessController
++ *
++ * Inhibits remote access sessions from being created and running. Any active
++ * remote access session will be terminated.
++ */
++void
++meta_remote_access_controller_inhibit_remote_access (MetaRemoteAccessController *controller)
++{
++  inhibit_sessions (controller, FALSE);
++}
++
++/**
++ * meta_remote_access_controller_inhibit_for_lock:
++ * @controller: a #MetaRemoteAccessController
++ *
++ * Enter the shell lock screen. Block new sessions, preserving only an
++ * existing authenticated handover on the inactive desktop.
++ */
++void
++meta_remote_access_controller_inhibit_for_lock (MetaRemoteAccessController *controller)
++{
++  inhibit_sessions (controller, TRUE);
+ }
+
+ /**
+--- a/src/meta/meta-remote-access-controller.h
++++ b/src/meta/meta-remote-access-controller.h
+@@ -52,6 +52,9 @@
+                       GObject)
+
+ META_EXPORT
++void meta_remote_access_controller_inhibit_for_lock (MetaRemoteAccessController *controller);
++
++META_EXPORT
+ void meta_remote_access_controller_inhibit_remote_access (MetaRemoteAccessController *controller);
+
+ META_EXPORT
+--- a/debian/libmutter-18-0.symbols
++++ b/debian/libmutter-18-0.symbols
+@@ -651,6 +651,7 @@
+  meta_rectangle_resize_with_gravity@Base 43.0
+  meta_rectangle_shove_into_region@Base 43.0
+  meta_remote_access_controller_get_type@Base 43.0
++ meta_remote_access_controller_inhibit_for_lock@Base 50.1-0ubuntu2.6+rdphandoff2~lock2
+  meta_remote_access_controller_inhibit_remote_access@Base 43.0
+  meta_remote_access_controller_uninhibit_remote_access@Base 43.0
+  meta_remote_access_handle_get_disable_animations@Base 43.0

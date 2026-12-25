@@ -17,7 +17,11 @@ installation. It saves verified stock archives only after simulation succeeds.
 It does not test a login or save system configuration. The regular build
 excludes the [experimental lock changes](../experiments/locked-rdp/README.md).
 A successful simulation does not qualify those changes for live use.
-The separate VM-only build uses the instructions in that experiment.
+The separate VM-only build includes ten packages. Its additional two are
+gnome-shell and gnome-shell-common. Use the matching experiment checkout,
+including `experiments/locked-rdp/versions`. Select `--locked-rdp-lab` for
+preflight, installation and each audit of the ten packages. The eight-package
+examples below describe the standard build.
 Never mix packages from different variants.
 
 To reuse the archives during installation, append

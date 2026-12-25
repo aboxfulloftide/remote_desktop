@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Standalone codec check with synthetic bars. Never reads a desktop or camera.
+set -euo pipefail
+export LC_ALL=C
+device=${1:-/dev/dri/renderD128}
+[[ -c $device && -r $device && -w $device ]] || { echo "Cannot access $device" >&2; exit 1; }
+for tool in ffmpeg ffprobe; do command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }; done
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+source_bars='smptehdbars=size=3440x1440:rate=60'
+ffmpeg -nostdin -v warning -vaapi_device "$device" -f lavfi -i "$source_bars" \
+    -frames:v 180 -vf format=nv12,hwupload -c:v h264_vaapi -profile:v high \
+    -qp 20 -an "$work/bars.mp4"
+frames=$(ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames \
+    -of default=nw=1:nk=1 "$work/bars.mp4")
+[[ $frames == 180 ]] || { echo "Expected 180 frames, got $frames" >&2; exit 1; }
+(
+  cd "$work"
+  ffmpeg -nostdin -v error -f lavfi -i "$source_bars" -i bars.mp4 \
+      -lavfi '[0:v][1:v]psnr=shortest=1:stats_file=metrics' -f null -
+  awk -F 'psnr_avg:' '
+    NF != 2 { exit 1 }
+    NR == 1 || $2+0 < min { min=$2+0 }
+    END {
+      if (NR != 180) exit 1
+      printf "3440x1440 H.264 VA-API: %d frames compared, minimum PSNR %.2f dB\n", NR, min
+    }' metrics
+)
