@@ -2,6 +2,8 @@
 
 ## Ubuntu 26.04 evaluation fork
 
+See the [VM results and comparison captures](docs/vm-results.md) before installing. Remote-first login currently clips the ultrawide desktop in the VM.
+
 This fork tracks [westonfw's GNOME 50 port](https://github.com/westonfw/gdm-rdp-remote-session-swapping/tree/port/ubuntu-26.04) of [wrouesnel's handoff patches](https://github.com/wrouesnel/gdm-rdp-remote-session-swapping). The first target is Windows Remote Desktop at 3440 × 1440 with an AMD Wayland host.
 
 Start with the [evaluation plan](docs/evaluation.md) and [acceptance tests](docs/TESTS.md). Run `./test/check-resolute` on an unpatched reference host to compare package versions and check script syntax and patch structure. This does not build or install packages.

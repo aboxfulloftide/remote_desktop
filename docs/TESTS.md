@@ -25,3 +25,9 @@ Before each handoff, open an unsaved document with a unique marker and a persist
 - Verify copy and paste, shortcuts, pointer alignment, audio and window placement. Confirm automatic lock still works after disconnect. Record sleep separately because a suspended host cannot accept RDP without waking.
 
 Record each case as pass, fail or blocked with time, environment, observed result and recovery steps. A VM pass cannot validate physical GPU behavior.
+
+### Reproducible color check
+
+Run `python3 test/color-bars.py` in the graphical test session with GTK 4 and PyGObject installed. The window fills one monitor with 14 vertical bars. Move the pointer away from the center line, dismiss any overlays and wait for the image to settle. Capture the full client desktop as a PNG at 1:1, excluding any window borders or black padding. Close the test window with Alt+F4.
+
+On a system with Pillow, run `python3 test/color-bars.py --capture screenshot.png`. Each line reports expected and observed RGB values at a bar center. Exit status 1 indicates a channel differs by more than the chosen tolerance (default 5 out of 255). Use the same tolerance for both clients. This is a simple regression check for flat colors. It does not measure edge artifacts, color shifts during motion or the monitor's final output.
