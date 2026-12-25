@@ -1,8 +1,10 @@
 --- a/daemon/gdm-manager.c
 +++ b/daemon/gdm-manager.c
-@@ -2121,4 +2121,20 @@
-                                                 GINT_TO_POINTER (pid_of_caller));
+@@ -2119,6 +2119,33 @@
 
+         login_display = gdm_display_store_find (manager->display_store, lookup_by_reauth_pid,
+                                                 GINT_TO_POINTER (pid_of_caller));
++
 +        /* A reauthentication initiated inside the inactive user desktop
 +         * must not switch the physical VT away from its greeter. */
 +        if (!login_display) {
@@ -10,14 +12,25 @@
 +                g_autofree char *caller_id = NULL;
 +                uid_t uid;
 +
-+                if (id && sd_session_is_active (id) == 0 &&
-+                    sd_pid_get_owner_uid (pid_of_caller, &uid) >= 0 &&
-+                    gdm_find_display_session (pid_of_caller, uid, &caller_id, NULL) &&
-+                    g_strcmp0 (caller_id, id) == 0) {
-+                        session_unlock (manager, id);
++                if (id && sd_session_is_active (id) != 1) {
++                        g_autofree char *seat = NULL;
++                        g_autofree char *active = NULL;
++                        g_autofree char *klass = NULL;
++
++                        /* Never fall back to switching the console on an
++                         * ambiguous caller or a changed foreground seat. */
++                        if (sd_session_get_seat (id, &seat) >= 0 &&
++                            sd_seat_get_active (seat, &active, NULL) >= 0 &&
++                            sd_session_get_class (active, &klass) >= 0 &&
++                            g_str_equal (klass, "greeter") &&
++                            sd_pid_get_owner_uid (pid_of_caller, &uid) >= 0 &&
++                            gdm_find_display_session (pid_of_caller, uid, &caller_id, NULL) &&
++                            g_strcmp0 (caller_id, id) == 0 &&
++                            sd_session_is_active (id) == 0)
++                                session_unlock (manager, id);
 +                        return;
 +                }
 +        }
-+
+
          if (login_display != NULL) {
                  if (GDM_IS_REMOTE_DISPLAY (login_display)) {

@@ -39,14 +39,22 @@ with open(p, 'w') as f:
 PY
 
 # System gnome-remote-desktop (the RDP listener on :3389 for remote login).
-install -d -o gnome-remote-desktop -g gnome-remote-desktop -m 0700 /var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop
-KEY=/var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop/tls.key
-CRT=/var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop/tls.crt
-if [ ! -e "$KEY" ]; then
-  openssl req -new -newkey rsa:4096 -days 3650 -nodes -x509 \
-    -subj "/CN=$(hostname)" -keyout "$KEY" -out "$CRT" 2>/dev/null
-  chown gnome-remote-desktop: "$KEY" "$CRT"
-fi
+# A private installer umask would leave root-only parent directories if
+# root created this tree. Keep directory and key creation under the service UID.
+data=/var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop
+KEY=$data/tls.key
+CRT=$data/tls.crt
+as_grd=(runuser -u gnome-remote-desktop --)
+(
+  umask 077
+  "${as_grd[@]}" mkdir -p -m 0700 "$data"
+  if [[ ! -e "$KEY" && ! -e "$CRT" ]]; then
+    "${as_grd[@]}" openssl req -new -newkey rsa:4096 -days 3650 -nodes -x509 \
+      -subj "/CN=$(hostname)" -keyout "$KEY" -out "$CRT" 2>/dev/null
+  fi
+  "${as_grd[@]}" test -r "$KEY"
+  "${as_grd[@]}" test -r "$CRT"
+)
 "${grd[@]}" rdp set-tls-key "$KEY"
 "${grd[@]}" rdp set-tls-cert "$CRT"
 "${grd[@]}" rdp set-credentials "$GW_USER"

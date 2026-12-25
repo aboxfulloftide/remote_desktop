@@ -12,6 +12,8 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+STANDARD = '+rdphandoff1'
+LOCK_LAB = '+rdphandoff2~lock1'
 BASE = Path('/var/backups/rdp-handoff')
 GROUPS = {
     'gdm3': ['gdm3', 'libgdm1', 'gir1.2-gdm-1.0'],
@@ -57,11 +59,11 @@ def check_set(pins, suffix):
         require(actual == version + suffix + ' installed', f'{name}: unexpected {actual}')
 
 
-def audit():
+def audit(suffix=STANDARD):
     """Use current APT indexes. Never pin, hold or install updates."""
     states = set()
     for pkg, base in versions().items():
-        expected = base + '+rdphandoff1'
+        expected = base + suffix
         actual = installed(pkg)
         candidate = re.search(r'Candidate: (\S+)', out('apt-cache', 'policy', pkg))[1]
         if actual == expected + ' installed' and candidate == expected:
@@ -100,7 +102,7 @@ def validate(path, name, ver, sha):
             f'Package metadata mismatch: {name}')
 
 
-def prepare(src, pins, folder, stock_cache=None):
+def prepare(src, pins, folder, stock_cache=None, suffix=STANDARD):
     manifest = {}
     for line in (src / 'SHA256SUMS').read_text().splitlines():
         sha, filename = line.split()
@@ -112,7 +114,7 @@ def prepare(src, pins, folder, stock_cache=None):
         candidate, = src.glob(f'*-src/{name}_*.deb')
         dest = new / candidate.name
         shutil.copyfile(candidate, dest)
-        validate(dest, name, version + '+rdphandoff1', manifest[str(candidate.relative_to(src))])
+        validate(dest, name, version + suffix, manifest[str(candidate.relative_to(src))])
         info = out('apt-cache', 'show', f'{name}={version}')
         filename = Path(re.search(r'^Filename: (.+)$', info, re.M)[1]).name
         sha = re.search(r'^SHA256: (\w+)$', info, re.M)[1]
@@ -148,7 +150,7 @@ def auto_flags(state):
             run('apt-mark', mode, *names)
 
 
-def preflight(src, destination):
+def preflight(src, destination, suffix=STANDARD):
     require(os.geteuid() != 0, 'Run preflight as your desktop user without sudo.')
     pins = versions()
     audit()
@@ -156,14 +158,17 @@ def preflight(src, destination):
     require(not destination.exists(), 'Choose a new preflight directory.')
     with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
         folder = Path(staging)
-        prepare(src.resolve(), pins, folder)
+        prepare(src.resolve(), pins, folder, suffix=suffix)
         transaction(folder / 'patched', pins)
         (folder / 'stock').rename(destination)
     print(f'APT simulation passed. Verified stock packages saved in {destination}.')
     print('No installation or configuration backup was performed.')
 
 
-def install(src, account, stock_cache=None):
+def install(src, account, stock_cache=None, suffix=STANDARD):
+    if suffix == LOCK_LAB:
+        require(sp.run(['systemd-detect-virt', '--vm', '--quiet']).returncode == 0,
+                'The lock experiment is restricted to a test VM.')
     pins = versions()
     audit()
     check_set(pins, '')
@@ -182,10 +187,10 @@ def install(src, account, stock_cache=None):
     require(not BASE.is_symlink() and BASE.stat().st_uid == 0 and
             not BASE.stat().st_mode & 0o077, 'Backup directory must be private to root')
     folder = Path(tempfile.mkdtemp(dir=BASE))
-    prepare(src.resolve(), pins, folder, stock_cache)
+    prepare(src.resolve(), pins, folder, stock_cache, suffix)
     transaction(folder / 'patched', pins)
     auto = set(out('apt-mark', 'showauto').split())
-    state = dict(pins=pins, auto=sorted(auto.intersection(pins)))
+    state = dict(pins=pins, suffix=suffix, auto=sorted(auto.intersection(pins)))
     files = [p for p in CONFIG if os.path.lexists('/' + p)]
     run('tar', '--acls', '--xattrs', '-cpf', folder / 'config.tar', '-C', '/', *files)
     (folder / 'state.json').write_text(json.dumps(state))
@@ -195,7 +200,7 @@ def install(src, account, stock_cache=None):
     (folder / 'SHA256SUMS').write_text(''.join(f'{digest(p)}  {p.relative_to(folder)}\n' for p in paths))
     print(f'Recovery command: sudo {folder}/deploy-resolute rollback', flush=True)
     transaction(folder / 'patched', pins, apply=True)
-    check_set(pins, '+rdphandoff1')
+    check_set(pins, suffix)
     auto_flags(state)
     run('bash', ROOT / 'setup-gnome-handoff.sh', '--defer-restart', account)
     print('Installation staged. Reboot to load all three components.')
@@ -206,11 +211,13 @@ def rollback():
             not ROOT.stat().st_mode & 0o077, 'Run the copy inside the root backup directory.')
     run('sha256sum', '-c', 'SHA256SUMS', cwd=ROOT)
     state = json.loads((ROOT / 'state.json').read_text())
+    suffix = state.get('suffix', STANDARD)
+    require(suffix in (STANDARD, LOCK_LAB), 'Unknown backup package variant')
     changes = []
     for p, v in state['pins'].items():
         actual = installed(p)
         if actual != v + ' installed':
-            require(actual == v + '+rdphandoff1 installed', f'Refusing to replace unrelated update to {p}')
+            require(actual == v + suffix + ' installed', f'Refusing to replace unrelated update to {p}')
             changes.append(p)
     transaction(ROOT / 'stock', changes)
     for *ctl, unit in UNITS:
@@ -240,18 +247,22 @@ if __name__ == '__main__':
     trial.add_argument('packages', type=Path)
     trial.add_argument('destination', type=Path)
     actions.add_parser('rollback')
-    actions.add_parser('audit')
+    report = actions.add_parser('audit')
+    for action in (setup, trial, report):
+        action.add_argument('--locked-rdp-lab', action='store_const', dest='suffix',
+                            const=LOCK_LAB, default=STANDARD,
+                            help='Select the experimental VM-only lock package set')
     opts = parser.parse_args()
     if opts.action == 'preflight':
-        preflight(opts.packages, opts.destination.resolve())
+        preflight(opts.packages, opts.destination.resolve(), opts.suffix)
         sys.exit(0)
     if opts.action == 'audit':
-        audit()
+        audit(opts.suffix)
         sys.exit(0)
     require(os.geteuid() == 0, 'Run with sudo from a tested SSH or text console.')
     os.umask(0o077)
     check_host()
     if opts.action == 'install':
-        install(opts.packages, opts.username, opts.stock_cache)
+        install(opts.packages, opts.username, opts.stock_cache, opts.suffix)
     else:
         rollback()

@@ -2,7 +2,7 @@
 
 Disposable VM experiment only. These incremental diffs apply to the Ubuntu
 26.04 trees after the existing Resolute handoff patches. The normal build
-and deployment scripts do not apply them. Keep both changes together.
+and deployment scripts do not apply them. Keep the three patches together.
 With the Mutter change alone, entering the correct remote password
 activated the physical console and disconnected the client in testing.
 
@@ -14,7 +14,64 @@ of new sessions stays inhibited. After successful reauthentication from
 inside the inactive desktop, GDM unlocks that session without activating
 its virtual terminal. A separate greeter still handles local reclaim.
 
-## Results
+## Packaged trial
+
+The `+rdphandoff2~lock1` set is separate from the earlier Windows prototype.
+It checks the foreground seat class and D-Bus name owner as well as the
+peer PID, user unit and executable. A second inhibition closes retained
+sessions. For an inactive desktop without a login display, GDM returns
+without switching the console if caller or greeter checks fail. The
+handover service skips clipboard redirection for the entire connection,
+including clipboard file transfers. Use disposable data only.
+
+In a disposable Resolute builder with the existing build dependencies,
+use fresh directories and a trusted source tree.
+
+```bash
+export BUILD_ROOT="$HOME/lock-build"
+./build-packages.sh patches --locked-rdp-lab
+experiments/locked-rdp/collect-packages "$BUILD_ROOT" "$HOME/lock-packages"
+```
+
+Copy the package directory and matching checkout to a clean test VM.
+Follow [deployment and recovery](../../docs/deployment.md), adding
+`--locked-rdp-lab` to preflight, install and post-install audit. The
+installer checks for a VM before installing this variant. The backup
+records the suffix so the normal offline rollback command works without
+a variant flag. Use the ordinary audit after rollback. The packages are
+local builds and the checksums do not authenticate the builder.
+
+### Package test on December 25, 2026
+
+The builder used `DEB_BUILD_OPTIONS="parallel=10 nocheck"`. The upstream
+package test suites were skipped. All eight runtime archives matched the
+collector manifest. The target was a disposable Ubuntu 26.04 KVM guest
+with software rendering, a 1280×800 console and FreeRDP at 3440×1440.
+Windows results below refer to the earlier prototype only.
+
+On first install the private installer umask left two new parent
+directories owned by root, preventing credential setup. Offline rollback
+restored the stock packages and configuration. We removed the two empty
+directories created by the failed install and retried after changing setup
+to create the directories and TLS files as the service account. The new
+install passed the variant audit and started RDP after reboot.
+
+- Manual and 15-second idle locks kept the same connection. The remote
+  prompt accepted the correct password. New Mutter ScreenCast and
+  RemoteDesktop sessions were denied. A wrong password left the lock in
+  place. The normal 300-second idle delay was restored.
+- Signing in at the console while remotely locked reclaimed the original
+  desktop. In a second run, terminating the client while locked left the
+  session locked and inactive. Signing back in remotely restored the same
+  desktop, then local authentication reclaimed it again.
+- The session, Shell and editor identities survived and the handover
+  service had zero restarts. Three post-authentication color checks had
+  a maximum channel error of 2/255. These are short checks only.
+- After offline rollback all eight versions were stock. After reboot GDM
+  and SSH were active, port 3389 was closed, dpkg reported no outstanding
+  problems and the original configuration file hashes and APT marks matched.
+
+## Earlier prototype results
 
 In a software-rendered VM with FreeRDP at 3440×1440, manual lock and a
 15-second idle lock both showed a locked session. The existing TCP

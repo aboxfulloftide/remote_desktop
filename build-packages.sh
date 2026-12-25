@@ -1,14 +1,20 @@
 #!/bin/bash
-# Usage: build-packages.sh <patches-dir> [package...]
+# Usage: build-packages.sh <patches-dir> [--locked-rdp-lab] [package...]
 set -euo pipefail
 patches=$(realpath "${1:?provide the patches directory}")
 shift
+suffix=+rdphandoff1
+if [[ ${1:-} == --locked-rdp-lab ]]; then
+  trial=$(realpath "$(dirname "$0")/experiments/locked-rdp")
+  suffix=+rdphandoff2~lock1
+  shift
+fi
 packages=("$@")
 if (( ! $# )); then packages=(mutter gdm3 gnome-remote-desktop); fi
 
 . /etc/os-release
 case "${ID}/${VERSION_CODENAME}" in
-  ubuntu/noble) ;;
+  ubuntu/noble) [[ $suffix == +rdphandoff1 ]] || exit 1 ;;
   ubuntu/resolute)
     if [[ -d "$patches/resolute" ]]; then patches="$patches/resolute"; fi
     [[ -f "$patches/versions" ]] || { echo 'Missing Resolute patch set' >&2; exit 1; }
@@ -45,8 +51,11 @@ for pkg in "${packages[@]}"; do
     [[ $(dpkg-parsechangelog -S Version) == "$version" ]]
   fi
   patch --batch --forward --fuzz=0 -p1 < "$patch_file"
+  if [[ $suffix != +rdphandoff1 ]]; then
+    patch --batch --forward --fuzz=0 -p1 < "$trial/$pkg.patch"
+  fi
   DEBEMAIL="rdp-handoff@localhost" DEBFULLNAME="rdp-handoff" \
-    dch --newversion "$(dpkg-parsechangelog -S Version)+rdphandoff1" \
+    dch --newversion "$(dpkg-parsechangelog -S Version)$suffix" \
         --distribution "$VERSION_CODENAME" "Local and RDP console session handoff."
   DEB_BUILD_OPTIONS="${DEB_BUILD_OPTIONS:-parallel=$(nproc)}" \
     dpkg-buildpackage -b -uc -us > ../build.log 2>&1 || { tail -40 ../build.log; exit 1; }

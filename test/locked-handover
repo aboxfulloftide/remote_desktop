@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Run as the desktop user over SSH while the test VM is remotely locked.
+set -euo pipefail
+export LC_ALL=C
+sid=$("$(dirname "$0")/graphical-sessions" seat0)
+[[ -n $sid && $sid != *$'\n'* ]] || { echo "Expected one desktop on seat0" >&2; exit 1; }
+check_locked() {
+    local foreground
+    foreground=$(loginctl show-seat seat0 -p ActiveSession --value)
+    [[ $(loginctl show-session "$foreground" -p Class --value) == greeter ]]
+    [[ $(loginctl show-session "$sid" -p Active --value) == no ]]
+    [[ $(loginctl show-session "$sid" -p LockedHint --value) == yes ]]
+}
+check_locked
+connection=$(ss -Htn state established sport = :3389 | awk '{print $3, $4}')
+[[ -n $connection && $connection != *$'\n'* ]] || { echo 'Expected one active RDP transport' >&2; exit 1; }
+for api in ScreenCast RemoteDesktop; do
+    name=org.gnome.Mutter.$api
+    args=()
+    if [[ $api == ScreenCast ]]; then args+=("{}"); fi
+    if result=$(gdbus call --session --dest "$name" --object-path "/org/gnome/Mutter/$api" \
+        --method "$name.CreateSession" "${args[@]}" 2>&1); then
+        echo "FAIL: $api allowed a new session while locked" >&2
+        exit 1
+    fi
+    [[ $result == *"Session creation inhibited"* ]] || { echo "$result" >&2; exit 1; }
+done
+check_locked
+[[ $(ss -Htn state established sport = :3389 | awk '{print $3, $4}') == "$connection" ]]
+echo "PASS: desktop $sid locked, greeter active, RDP connected and new Mutter sessions denied"

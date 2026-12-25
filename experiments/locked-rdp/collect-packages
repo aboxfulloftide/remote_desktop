@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Assemble the eight runtime .debs from a completed trial build.
+set -euo pipefail
+[[ $# == 2 ]] || { echo 'Usage: collect-packages BUILD_ROOT NEW_DIRECTORY' >&2; exit 2; }
+root=$(realpath "$1")
+out=$(realpath -m "$2")
+pins=$(dirname "$0")/../../patches/resolute/versions
+[[ ! -e "$out" ]] || { echo 'Choose a new output directory' >&2; exit 1; }
+tmp=$(mktemp -d "$(dirname "$out")/.collect.XXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+while read -r source version; do
+    case $source in
+        gdm3) names=(gdm3 libgdm1 gir1.2-gdm-1.0) ;;
+        mutter) names=(libmutter-18-0 mutter-common mutter-common-bin gir1.2-mutter-18) ;;
+        gnome-remote-desktop) names=(gnome-remote-desktop) ;;
+        *) exit 1 ;;
+    esac
+    mkdir "$tmp/$source-src"
+    for name in "${names[@]}"; do
+        files=("$root/$source-src/${name}_${version}+rdphandoff2~lock1_"*.deb)
+        [[ ${#files[@]} == 1 && -f ${files[0]} ]] || { echo "Missing or ambiguous package $name" >&2; exit 1; }
+        cp "${files[0]}" "$tmp/$source-src/"
+    done
+done < "$pins"
+(cd "$tmp"; LC_ALL=C sha256sum */*.deb >SHA256SUMS; test "$(wc -l <SHA256SUMS)" = 8)
+mv -T --no-clobber "$tmp" "$out"
+[[ ! -d "$tmp" ]]

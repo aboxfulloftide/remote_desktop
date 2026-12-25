@@ -17,6 +17,8 @@ installation. It saves verified stock archives only after simulation succeeds.
 It does not test a login or save system configuration. The regular build
 excludes the [experimental lock changes](../experiments/locked-rdp/README.md).
 A successful simulation does not qualify those changes for live use.
+The separate VM-only build uses the instructions in that experiment.
+Never mix packages from different variants.
 
 To reuse the archives during installation, append
 `--stock-cache build/resolute/stock` to the install command. The wrapper

@@ -19,6 +19,12 @@ Before each handoff, open an unsaved document with a unique marker and a persist
 | I | While connected, lock manually and then repeat with idle lock. Record the established TCP socket and client PID. Wake the lock screen and authenticate inside RDP. | Same socket and client throughout. No desktop content or app input while locked. New capture and control requests fail. Correct credentials restore the original desktop. |
 | J | While remotely locked, reclaim locally and repeat with a transport drop. Check clipboard and file transfer while locked. | No new clipboard or file data crosses the lock. Local reclaim disconnects the client. A lost transport requires authentication and leaves the desktop secured. |
 
+For case I, run `./test/locked-handover` as the desktop user over SSH in
+the test VM during lock. It checks the foreground greeter, lock state,
+established transport and rejection of new Mutter sessions. Compare the
+socket before and after unlock separately and inspect the client display.
+The check expects the default guest port 3389.
+
 ## Physical AMD and Windows checks
 
 - Confirm one usable remote output at 3440 × 1440 with no second desktop or inaccessible windows. On reclaim verify 2560 × 1600 at 165 Hz with the original fractional scaling and working keyboard and pointer.

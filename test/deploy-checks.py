@@ -41,6 +41,25 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.audit(mixed=True)
 
+    def test_lab_packages_require_explicit_selection(self):
+        pins = module.versions()
+
+        def fake(*cmd):
+            ver = pins[cmd[-1]] + module.LOCK_LAB
+            return ver + ' installed' if cmd[0] == 'dpkg-query' else 'Candidate: ' + ver
+
+        with patch.object(module, 'out', fake), contextlib.redirect_stdout(io.StringIO()):
+            module.audit(module.LOCK_LAB)
+            with self.assertRaises(SystemExit):
+                module.audit()
+
+    def test_lab_install_refuses_physical_machine(self):
+        with patch.object(module.sp, 'run', return_value=module.sp.CompletedProcess([], 1)), \
+                patch.object(module, 'prepare') as prepare, \
+                self.assertRaisesRegex(SystemExit, 'test VM'):
+            module.install(file.parent, 'gateway', suffix=module.LOCK_LAB)
+        prepare.assert_not_called()
+
     def test_unexpected_transaction(self):
         for line in ('Remv other', 'Inst other (1.0)'):
             with self.subTest(line=line), patch.object(module, 'out', return_value='Inst gdm3 (1.0)\n' + line), \

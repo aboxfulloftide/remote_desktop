@@ -1,0 +1,15 @@
+--- a/src/grd-session-rdp.c
++++ b/src/grd-session-rdp.c
+@@ -1984,7 +1984,11 @@
+                                          rdp_peer_context->vcm,
+                                          get_max_monitor_count (session_rdp));
+     }
+-  if (WTSVirtualChannelManagerIsChannelJoined (vcm, CLIPRDR_SVC_CHANNEL_NAME))
++  /* The trial keeps the transport through lock. Do not start clipboard
++   * or clipboard file transfers until lock-aware gating is implemented. */
++  if (grd_context_get_runtime_mode (grd_session_get_context (GRD_SESSION (session_rdp))) !=
++      GRD_RUNTIME_MODE_HANDOVER &&
++      WTSVirtualChannelManagerIsChannelJoined (vcm, CLIPRDR_SVC_CHANNEL_NAME))
+     {
+       uint32_t os_major_type =
+         freerdp_settings_get_uint32 (rdp_settings, FreeRDP_OsMajorType);
