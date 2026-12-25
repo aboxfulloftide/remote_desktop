@@ -2,7 +2,7 @@
 # Read-only checks on an unpatched Ubuntu 26.04 reference host.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for f in build-packages.sh setup-gnome-handoff.sh setup-handoff-user.sh test/{check-gdm-config,check-resolute,gnome-*.sh,remote-logon}; do
+for f in build-packages.sh setup-gnome-handoff.sh setup-handoff-user.sh test/{check-gdm-config,check-resolute,handover-memory,gnome-*.sh,remote-logon}; do
     bash -n "$f"
 done
 sh -n test/graphical-sessions

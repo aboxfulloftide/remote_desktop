@@ -10,7 +10,7 @@ Cycle 10 returned locally, but a broad client process check counted a separate V
 
 The handover process reported zero systemd restarts. No systemd core dumps or kernel segfaults were found during this boot. Disconnecting at the remote greeter before logging in left the console in control.
 
-## Memory remains open
+## Initial memory observation
 
 Samples taken on the same processes after console reclaim, in MiB. RSS counts resident pages including shared mappings. PSS apportions shared pages among processes.
 
@@ -25,7 +25,7 @@ Samples taken on the same processes after console reclaim, in MiB. RSS counts re
 | 12 | 356.2 | 241.7 |
 | 13 | 354.0 | 252.6 |
 
-After a further idle sample, handover RSS remained at 354 MiB, including about 267 MiB of private dirty memory. Short-term growth can reflect reusable allocations. The data cannot establish a leak or a lasting plateau. Compare a longer run against stock sharing and trace allocations before a daily-use rollout.
+After a further idle sample, handover RSS remained at 354 MiB, including about 267 MiB of private dirty memory. Short-term growth can reflect reusable allocations. The data cannot establish a leak or a lasting plateau. The [follow-up investigation](memory.md) measures how much of this memory glibc can release after handoff.
 
 ## Authentication and network failure
 

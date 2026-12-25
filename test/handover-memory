@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# One read-only sample, run as the desktop user on the RDP target.
+# Output columns (KiB): cycle phase PID start_ticks RSS PSS anonymous private_dirty FDs threads
+set -euo pipefail
+export LC_ALL=C
+[[ $# == 2 && $1 =~ ^[0-9]+$ && $2 =~ ^(base|remote|local|idle)$ ]] || {
+    echo 'Usage: handover-memory CYCLE base|remote|local|idle' >&2
+    exit 2
+}
+unit=gnome-remote-desktop-handover.service
+pid=$(systemctl --user show "$unit" -p MainPID --value)
+[[ $pid =~ ^[1-9][0-9]*$ ]] || { echo "$unit is not running" >&2; exit 1; }
+cd "/proc/$pid"
+# Field 22 is the process start time. Strip the parenthesized comm first.
+start_ticks() { sed -E 's/^.*\) //' stat | awk '{print $20}'; }
+started=$(start_ticks)
+memory=$(awk '
+    /^(Rss|Pss|Anonymous|Private_Dirty):/ { val[$1]=$2 }
+    END {
+        if (length(val) != 4) exit 1
+        print val["Rss:"], val["Pss:"], val["Anonymous:"], val["Private_Dirty:"]
+    }' smaps_rollup)
+fds=$(find fd -mindepth 1 -maxdepth 1 -printf . | wc -c)
+threads=$(awk '/^Threads:/ {print $2}' status)
+[[ $(start_ticks) == "$started" && $(systemctl --user show "$unit" -p MainPID --value) == "$pid" ]] || {
+    echo 'Handover process changed during sample' >&2
+    exit 1
+}
+printf '%s %s %s %s %s %s %s\n' "$1" "$2" "$pid" "$started" "$memory" "$fds" "$threads"

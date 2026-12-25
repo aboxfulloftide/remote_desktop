@@ -26,7 +26,7 @@ The setting alone does not enable session takeover. The three patched packages a
 
 ## Installation and recovery trial
 
-See the [13-cycle reliability report](docs/reliability.md) for memory growth and network test results. For Ubuntu 26.04 use the [guarded deployment and offline recovery procedure](docs/deployment.md) in a VM. The direct upstream package commands below omit the recovery backup. Run `./deploy-resolute audit` after refreshing APT indexes to check the installed packages against the pinned versions and current update candidates.
+See the [13-cycle reliability report](docs/reliability.md) for network tests and the [memory investigation](docs/memory.md) for the follow-up on idle RAM usage. For Ubuntu 26.04 use the [guarded deployment and offline recovery procedure](docs/deployment.md) in a VM. The direct upstream package commands below omit the recovery backup. Run `./deploy-resolute audit` after refreshing APT indexes to check the installed packages against the pinned versions and current update candidates.
 
 ## Upstream documentation
 
