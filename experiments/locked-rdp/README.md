@@ -26,6 +26,17 @@ lock. A wrong password left the session locked. Local authentication
 then disconnected RDP and restored the same desktop at 2560×1080.
 The idle delay was restored to 300 seconds.
 
+### Windows mstsc on December 25, 2026
+
+The tester observed a lock and successful password unlock without a
+disconnect. The VM recorded the desktop connection at 16:02:29 UTC and
+authentication at 16:15:30 UTC. Through 16:16:21 UTC the handover log
+showed no disconnect or new graphics negotiation, and Shell kept the
+virtual monitor. Session 30, its leader, Shell and editor were unchanged.
+The display remained at 3440×1440 at 60 Hz, the local seat showed the
+greeter and the handover service reported zero restarts. This run used
+virtual graphics.
+
 ## Open issues before deployment
 
 - Scope the exception to screen locking and a specific authenticated
@@ -38,4 +49,4 @@ The idle delay was restored to 300 seconds.
 - Check locked clipboard and file redirection, stale frames, competing
   clients, disconnect during unlock and repeated cycles. See cases I
   and J in [the test plan](../../docs/TESTS.md).
-- Repeat with Windows mstsc and physical AMD graphics separately.
+- Repeat with Windows mstsc against physical AMD graphics.
