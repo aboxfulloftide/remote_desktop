@@ -46,6 +46,11 @@ user login at 16:21:27 UTC. Session 5 had a single 3440×1440 remote
 display at 60 Hz and 100% scaling. The local seat stayed on the greeter.
 No local desktop login or approval was needed.
 
+After mstsc disconnected, the local greeter remained active. Signing in
+at the console resumed session 5 at 2560×1080. The session leader, GNOME
+Shell and editor PIDs were unchanged. There was one graphical user session
+and zero handover service restarts.
+
 ## Open issues before deployment
 
 - Scope the exception to screen locking and a specific authenticated
