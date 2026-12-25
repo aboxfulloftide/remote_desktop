@@ -27,7 +27,7 @@ The simulator selected eight upgrades and no additions or removals. The target i
 - Locking the console with loginctl set LockedHint=yes. The remote login took over that session and cleared the lock after authentication.
 - Rebooting a fresh overlay of the stock disk restored the original package versions, GDM and a working local desktop.
 
-## Open defect · remote-first clipping
+## Original failure · remote-first clipping
 
 Use a saved 2560 × 1080 console mode at scale 1. Reboot separately for each row. Start the [color check](TESTS.md#reproducible-color-check) in the session and capture the 3440 × 1440 FreeRDP client display. Both cases reported a single Meta-0 monitor at 3440 × 1440.
 
@@ -38,6 +38,20 @@ Use a saved 2560 × 1080 console mode at scale 1. Reboot separately for each row
 
 The remote-first case also clipped at 1280 × 800 when that was the initial console size. Reconnecting and reclaiming did not fix that session. A separate local-first trial also passed with a 3840 × 2160 console.
 
-Investigate initial stage allocation, redraw bounds and capture buffer geometry during background session startup. Compare compositor output with the encoded stream before attributing the symptom to any one layer. Require the remote-first capture to pass at both sizes before considering a hardware trial.
+## Verified workaround · start GNOME on the desktop
+
+With GNOME Shell 50.1-0ubuntu1.5 and `org.gnome.shell start-in-overview` enabled, a temporary diagnostic extension observed the layout manager still in startup, the overview hidden, a 3440 × 1440 stage and a 2560 × 1080 clip on `global.window_group`. Removing that clip restored the image immediately, but left startup unfinished. The normal cleanup in GNOME Shell's `js/ui/layout.js` removes the clip when startup completes. We did not establish the exact point where the overview animation stalled.
+
+Setting `start-in-overview` to false **before a new session** let GNOME finish startup and clear its own clip. The diagnostic extension was removed before the confirmation runs. No change to the encoder or patched packages was required.
+
+| Saved console size | Login order | Client result |
+| --- | --- | --- |
+| 1280 × 800 | Remote first | 3440 × 1440, maximum channel error 2/255 |
+| 2560 × 1080 | [Remote first](captures/remote-first-fixed.png) | 3440 × 1440, maximum channel error 2/255 |
+| 2560 × 1080 | Local first | 3440 × 1440, maximum channel error 2/255 |
+
+All three runs returned to the original console resolution with the same session ID, leader, GNOME Shell and editor processes.
+
+The per-user setup helper checks the effective setting before writing. It leaves desktop startup alone when already configured. These results apply to the GNOME 50 test guest, and the workaround does not repair an already stuck session.
 
 These tests do not establish the cause of the original Windows discoloration. Windows mstsc, AMD encoding, fractional scaling, ten-cycle endurance, invalid login handling, competing users and mid-authentication network failure remain untested.

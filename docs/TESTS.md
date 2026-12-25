@@ -30,4 +30,11 @@ Record each case as pass, fail or blocked with time, environment, observed resul
 
 Run `python3 test/color-bars.py` in the graphical test session with GTK 4 and PyGObject installed. The window fills one monitor with 14 vertical bars. Move the pointer away from the center line, dismiss any overlays and wait for the image to settle. Capture the full client desktop as a PNG at 1:1, excluding any window borders or black padding. Close the test window with Alt+F4.
 
-On a system with Pillow, run `python3 test/color-bars.py --capture screenshot.png`. Each line reports expected and observed RGB values at a bar center. Exit status 1 indicates a channel differs by more than the chosen tolerance (default 5 out of 255). Use the same tolerance for both clients. This is a simple regression check for flat colors. It does not measure edge artifacts, color shifts during motion or the monitor's final output.
+On a system with Pillow, run `python3 test/color-bars.py --capture screenshot.png`. The checker samples each bar at the top, middle and bottom, plus three points on the rightmost column. It prints the coordinates and RGB values of failing samples. Keep the pointer and notifications clear of those locations. Exit status 1 indicates a channel differs by more than the chosen tolerance (default 5 out of 255). Use the same tolerance for both clients. This is a simple regression check for flat colors. It does not measure edge artifacts, color shifts during motion or the monitor's final output.
+
+### Remote-first clipping regression
+
+1. Confirm that the historical failure is detected. Run `python3 test/color-bars.py --capture docs/captures/remote-first.png` and expect exit 1. The local-first and remote-first-fixed captures must exit 0.
+2. Check the startup preference in the target account, apply the per-user workaround if needed and reboot the guest. Do not sign in through its console.
+3. Use a 3440 × 1440 client. Log in at GDM, confirm `gdctl show` lists a single virtual monitor at that resolution and check for the user session's GNOME Shell startup completion message. A correct mode alone is insufficient.
+4. Measure the screenshot, then verify console reclaim preserves the session ID and restores the physical display. Repeat from saved 1280 × 800 and 2560 × 1080 console configurations. Repeat once with console login first.

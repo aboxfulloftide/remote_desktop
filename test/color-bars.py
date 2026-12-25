@@ -42,10 +42,18 @@ def measure(path, tolerance):
     for i, color in enumerate(COLORS):
         expected = bytes.fromhex(color)
         x = (2 * i + 1) * image.width // (2 * len(COLORS))
-        actual = image.getpixel((x, image.height // 2))
-        error = max(abs(a - b) for a, b in zip(expected, actual))
-        print(f"{color} -> {bytes(actual).hex()}  max error {error}")
-        worst = max(worst, error)
+        # A clipped frame can still have a correct center row. Check both
+        # edges of the frame as well, staying clear of inter-bar boundaries.
+        xs = [x]
+        if i == len(COLORS) - 1:
+            xs.append(image.width - 1)
+        for sx in xs:
+            for y in (0, image.height // 2, image.height - 1):
+                actual = image.getpixel((sx, y))
+                error = max(abs(a - b) for a, b in zip(expected, actual))
+                if error > tolerance:
+                    print(f"({sx}, {y}) {color} -> {bytes(actual).hex()}  max error {error}")
+                worst = max(worst, error)
     print(f"{image.width}x{image.height}: worst channel error {worst}/255")
     return int(worst > tolerance)
 

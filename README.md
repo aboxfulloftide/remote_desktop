@@ -2,13 +2,27 @@
 
 ## Ubuntu 26.04 evaluation fork
 
-See the [VM results and comparison captures](docs/vm-results.md) before installing. Remote-first login currently clips the ultrawide desktop in the VM.
+See the [VM results and comparison captures](docs/vm-results.md) before installing. The VM needs desktop startup instead of Activities overview to avoid a clipped image after remote-first login.
 
 This fork tracks [westonfw's GNOME 50 port](https://github.com/westonfw/gdm-rdp-remote-session-swapping/tree/port/ubuntu-26.04) of [wrouesnel's handoff patches](https://github.com/wrouesnel/gdm-rdp-remote-session-swapping). The first target is Windows Remote Desktop at 3440 × 1440 with an AMD Wayland host.
 
 Start with the [evaluation plan](docs/evaluation.md) and [acceptance tests](docs/TESTS.md). Run `./test/check-resolute` on an unpatched reference host to compare package versions and check script syntax and patch structure. This does not build or install packages.
 
 **Use disposable VMs for the upstream installation and test instructions below.** The setup script rewrites GDM configuration, starts system RDP and normally restarts the display manager. Its password arguments may be visible in process listings or shell history. Use throwaway lab credentials only.
+
+### Per-user setup for Ubuntu 26.04
+
+Before the first remote login, run the following in the target user's session without sudo. The check also runs as part of `./test/check-resolute` on the reference system.
+
+```sh
+./setup-handoff-user.sh --check
+# Only if the check reports that Activities opens at startup
+./setup-handoff-user.sh --apply
+```
+
+This changes only the user's GNOME startup view. Activities remains available with Super. The preference takes effect on a **new GNOME session**. Disconnecting and reconnecting to a clipped session keeps the old state. Save work before signing out. To restore a previously enabled overview, run `gsettings set org.gnome.shell start-in-overview true`, or use `gsettings reset org.gnome.shell start-in-overview` to inherit the distribution default.
+
+The setting alone does not enable session takeover. The three patched packages and system login configuration below are still required.
 
 ## Upstream documentation
 

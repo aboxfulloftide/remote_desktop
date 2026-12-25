@@ -2,7 +2,7 @@
 # Read-only checks on an unpatched Ubuntu 26.04 reference host.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for f in build-packages.sh setup-gnome-handoff.sh test/{check-gdm-config,check-resolute,gnome-*.sh,remote-logon}; do
+for f in build-packages.sh setup-gnome-handoff.sh setup-handoff-user.sh test/{check-gdm-config,check-resolute,gnome-*.sh,remote-logon}; do
     bash -n "$f"
 done
 sh -n test/graphical-sessions
@@ -23,4 +23,6 @@ for pkg in gdm3 mutter gnome-remote-desktop; do
     git apply --stat "patches/resolute/$pkg-rdp-session-handoff.patch" >/dev/null
 done
 echo "Parsed all three patch files. Source applicability and runtime behavior require separate tests."
+
+./setup-handoff-user.sh --check || failed=1
 exit "$failed"
