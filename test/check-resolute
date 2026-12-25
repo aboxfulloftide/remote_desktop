@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Read-only checks on an unpatched Ubuntu 26.04 reference host.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for f in build-packages.sh setup-gnome-handoff.sh test/{check-gdm-config,check-resolute,gnome-*.sh,remote-logon}; do
+    bash -n "$f"
+done
+sh -n test/graphical-sessions
+python3 -c 'import ast, pathlib; ast.parse(pathlib.Path("test/vm-type").read_text())'
+echo "PASS: shell and Python syntax"
+failed=0
+for pkg in gdm3 mutter gnome-remote-desktop; do
+    binary=$pkg
+    if [[ $pkg == mutter ]]; then binary=mutter-common; fi
+    expected=$(awk -v p="$pkg" '$1 == p {print $2}' patches/resolute/versions)
+    actual=$(dpkg-query -W -f='${source:Package} ${source:Version} ${db:Status-Status}' "$binary" 2>/dev/null || true)
+    if [[ -z $expected || $actual != "$pkg $expected installed" ]]; then
+        printf 'FAIL: expected %s %s installed, found %s\n' "$pkg" "$expected" "${actual:-missing}" >&2
+        failed=1
+    else
+        printf 'PASS: %s %s\n' "$pkg" "$expected"
+    fi
+    git apply --stat "patches/resolute/$pkg-rdp-session-handoff.patch" >/dev/null
+done
+echo "Parsed all three patch files. Source applicability and runtime behavior require separate tests."
+exit "$failed"

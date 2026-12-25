@@ -1,5 +1,15 @@
 # Local ⇄ RDP desktop session handoff for Ubuntu
 
+## Ubuntu 26.04 evaluation fork
+
+This fork tracks [westonfw's GNOME 50 port](https://github.com/westonfw/gdm-rdp-remote-session-swapping/tree/port/ubuntu-26.04) of [wrouesnel's handoff patches](https://github.com/wrouesnel/gdm-rdp-remote-session-swapping). The first target is Windows Remote Desktop at 3440 × 1440 with an AMD Wayland host.
+
+Start with the [evaluation plan](docs/evaluation.md) and [acceptance tests](docs/TESTS.md). Run `./test/check-resolute` on an unpatched reference host to compare package versions and check script syntax and patch structure. This does not build or install packages.
+
+**Use disposable VMs for the upstream installation and test instructions below.** The setup script rewrites GDM configuration, starts system RDP and normally restarts the display manager. Its password arguments may be visible in process listings or shell history. Use throwaway lab credentials only.
+
+## Upstream documentation
+
 Patches for mutter, gdm3 and gnome-remote-desktop that hand the real GNOME Wayland session on the physical
 seat to a Remote Login RDP client and back, Windows-style. A remote logon locks the console onto the GDM
 greeter and takes over the session; logging in locally takes it back and disconnects the remote client.

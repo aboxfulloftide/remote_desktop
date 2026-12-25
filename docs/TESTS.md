@@ -1,0 +1,27 @@
+# Handoff acceptance tests
+
+These are proposed tests. No results have been recorded for the patched stack.
+
+Use default Windows mstsc settings on a 3440 × 1440 display. Record Windows version, HDR and client scaling, Ubuntu package versions, GPU driver and negotiated codec if available. Use synthetic data. Exclude passwords and personal screen content from logs.
+
+Before each handoff, open an unsaved document with a unique marker and a persistent terminal. Record the session ID and leader using loginctl, the user GNOME Shell PID, terminal PID, and gdctl show output. Repeat after handoff. A matching username alone does not demonstrate continuity.
+
+| ID | Procedure | Pass condition |
+| --- | --- | --- |
+| A | Compare stock mirroring with the patched VM using identical client defaults. | Document session identity, resolution, latency and color differences for each run. |
+| B | Start locally, connect remotely and authenticate. Repeat from a manually locked desktop and after idle blanking. | Same session, processes and unsaved marker. Console shows only the greeter. No local approval required. |
+| C | Type a harmless marker on the physical keyboard while remote, then reclaim locally with valid credentials. | Local input cannot reach remote apps. Local reclaim ends remote control and restores the same apps. |
+| D | Reboot the VM, connect before any local login, open an unsaved document remotely, then sign in locally. | One new session after boot. The local login reuses it and preserves the document. |
+| E | Try incorrect credentials, a different account and a second client during handoff. | No unauthorized view, input or unlock. At most one client controls the desktop. |
+| F | Close mstsc, interrupt the network during authentication and during editing, then reconnect or reclaim locally. | No exposed console, orphan session, crash or lost marker. Either authenticated recovery path works. |
+| G | Repeat B and C ten times, including a Wi-Fi to Ethernet switch during one connection. | Reconnection is allowed. No duplicate sessions or stuck displays. Check logs for crashes. |
+| H | Restore the VM snapshot. | Stock login, local display and original package versions return. |
+
+## Physical AMD and Windows checks
+
+- Confirm one usable remote output at 3440 × 1440 with no second desktop or inaccessible windows. On reclaim verify 2560 × 1600 at 165 Hz with the original fractional scaling and working keyboard and pointer.
+- Display a known sRGB test image with grayscale steps, saturated patches, gradients and small colored text. Compare a source screenshot with Windows captures at 1:1 before and after scrolling, reconnecting and 30 minutes of use. Sample patch interiors. Record channel values, range clipping, tint and artifacts. Check physical display appearance separately from screenshots.
+- If colors differ, change one variable per run. Test Windows HDR off, a second client, and a verified software encoding path for the user session if available. Restore each setting. Do not assume hardware initialization proves which codec encoded a frame.
+- Verify copy and paste, shortcuts, pointer alignment, audio and window placement. Confirm automatic lock still works after disconnect. Record sleep separately because a suspended host cannot accept RDP without waking.
+
+Record each case as pass, fail or blocked with time, environment, observed result and recovery steps. A VM pass cannot validate physical GPU behavior.
