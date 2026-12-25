@@ -1,6 +1,6 @@
 # Remote desktop work status
 
-Updated 2026-12-25 17:30 EST
+Updated 2026-12-25 17:32 EST
 
 ## Goal
 
@@ -28,10 +28,13 @@ With the complete fresh lock6 set installed, VM 2225 passed the same interrupted
 
 Four QEMU lab VMs are running, including the disposable target on port 2225. No build or test client is active. The fresh build finished successfully. The ten archives are in `build/resolute/lock6-packages` with a verified `SHA256SUMS` manifest. VM 2225 passed `deploy-resolute audit --locked-rdp-lab` for all ten installed packages after reboot. The laptop's GNOME packages and configuration have not been changed.
 
+The laptop read-only audit found Ubuntu 26.04.1 with the ten expected stock package versions and matching APT candidates. `dpkg --audit` had no findings, and `setup-handoff-user.sh --check` reported that GNOME starts on the desktop. The user's current Desktop Sharing service is enabled and owns port 3389. A live trial must first move away from that connection and turn Desktop Sharing off. The experimental installer currently refuses physical hardware by design.
+
 ## Next work
 
-1. Review handover authorization, locked clipboard and file transfer behavior, and long duration reconnects.
-2. Test Windows mstsc and physical AMD graphics before installing anything on the laptop.
+1. Finish the handover authorization and locked clipboard review. Clipboard and clipboard file transfer are disabled for the entire experimental handover connection.
+2. Prepare an explicit physical trial path with a verified rollback, independent access, and the current Desktop Sharing service turned off at the scheduled changeover.
+3. Test Windows mstsc on the laptop's AMD graphics, including 3440 × 1440, idle lock, reconnect, and color after sustained use.
 
 The test plan is in `docs/TESTS.md`. The experiment notes are in `experiments/locked-rdp/README.md`. Test VMs and build artifacts are under `~/.local/share/rdp-lab` and `build/resolute`.
 
