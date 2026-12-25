@@ -1,6 +1,6 @@
 # Remote desktop work status
 
-Updated 2026-12-25 17:32 EST
+Updated 2026-12-25 17:34 EST
 
 ## Goal
 
@@ -28,7 +28,9 @@ With the complete fresh lock6 set installed, VM 2225 passed the same interrupted
 
 Four QEMU lab VMs are running, including the disposable target on port 2225. No build or test client is active. The fresh build finished successfully. The ten archives are in `build/resolute/lock6-packages` with a verified `SHA256SUMS` manifest. VM 2225 passed `deploy-resolute audit --locked-rdp-lab` for all ten installed packages after reboot. The laptop's GNOME packages and configuration have not been changed.
 
-The laptop read-only audit found Ubuntu 26.04.1 with the ten expected stock package versions and matching APT candidates. `dpkg --audit` had no findings, and `setup-handoff-user.sh --check` reported that GNOME starts on the desktop. The user's current Desktop Sharing service is enabled and owns port 3389. A live trial must first move away from that connection and turn Desktop Sharing off. The experimental installer currently refuses physical hardware by design.
+The laptop read-only audit found Ubuntu 26.04.1 with the ten expected stock package versions and matching APT candidates. `dpkg --audit` had no findings, and `setup-handoff-user.sh --check` reported that GNOME starts on the desktop. The user's current Desktop Sharing service is enabled and owns port 3389. A live trial must first move away from that connection and turn Desktop Sharing off. The experimental installer requires an explicit physical trial option.
+
+The nonprivileged physical preflight passed its APT transaction simulation. Ten verified stock archives are saved in `build/resolute/lock6-stock`. No laptop packages or configuration were changed. The installer now has an explicit `--allow-physical-trial` option for the lock set, while the default VM restriction remains. Its twelve offline deployment tests pass. The physical installation command and rollback sequence are documented in `docs/deployment.md`.
 
 ## Next work
 

@@ -69,9 +69,21 @@ class DeploymentTests(unittest.TestCase):
     def test_lab_install_refuses_physical_machine(self):
         with patch.object(module.sp, 'run', return_value=module.sp.CompletedProcess([], 1)), \
                 patch.object(module, 'prepare') as prepare, \
-                self.assertRaisesRegex(SystemExit, 'test VM'):
+                self.assertRaisesRegex(SystemExit, 'test VM or --allow-physical-trial'):
             module.install(file.parent, 'gateway', suffix=module.LOCK_LAB)
         prepare.assert_not_called()
+
+    def test_physical_trial_requires_explicit_lock_variant(self):
+        with self.assertRaisesRegex(SystemExit, 'only to the lock experiment'):
+            module.install(file.parent, 'gateway', allow_physical_trial=True)
+
+    def test_physical_trial_opt_in_reaches_package_audit(self):
+        with patch.object(module.sp, 'run', return_value=module.sp.CompletedProcess([], 1)), \
+                patch.object(module, 'audit', side_effect=SystemExit('audit reached')) as audit, \
+                self.assertRaisesRegex(SystemExit, 'audit reached'):
+            module.install(file.parent, 'gateway', suffix=module.LOCK_LAB,
+                           allow_physical_trial=True)
+        audit.assert_called_once_with(module.LOCK_LAB)
 
     def test_unexpected_transaction(self):
         for line in ('Remv other', 'Inst other (1.0)'):

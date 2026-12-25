@@ -170,10 +170,12 @@ def preflight(src, destination, suffix=STANDARD):
     print('No installation or configuration backup was performed.')
 
 
-def install(src, account, stock_cache=None, suffix=STANDARD):
-    if suffix == LOCK_LAB:
+def install(src, account, stock_cache=None, suffix=STANDARD, allow_physical_trial=False):
+    require(not allow_physical_trial or suffix == LOCK_LAB,
+            'Physical trial opt-in applies only to the lock experiment.')
+    if suffix == LOCK_LAB and not allow_physical_trial:
         require(sp.run(['systemd-detect-virt', '--vm', '--quiet']).returncode == 0,
-                'The lock experiment is restricted to a test VM.')
+                'The lock experiment requires a test VM or --allow-physical-trial.')
     pins = versions(suffix)
     audit(suffix)
     check_set(pins, '')
@@ -248,6 +250,8 @@ if __name__ == '__main__':
     setup.add_argument('packages', type=Path)
     setup.add_argument('username')
     setup.add_argument('--stock-cache', type=Path)
+    setup.add_argument('--allow-physical-trial', action='store_true',
+                       help='Explicitly allow the experimental lock set on physical hardware')
     trial = actions.add_parser('preflight')
     trial.add_argument('packages', type=Path)
     trial.add_argument('destination', type=Path)
@@ -256,7 +260,7 @@ if __name__ == '__main__':
     for action in (setup, trial, report):
         action.add_argument('--locked-rdp-lab', action='store_const', dest='suffix',
                             const=LOCK_LAB, default=STANDARD,
-                            help='Select the experimental VM-only lock package set')
+                            help='Select the experimental lock package set, VM-only by default')
     opts = parser.parse_args()
     if opts.action == 'preflight':
         preflight(opts.packages, opts.destination.resolve(), opts.suffix)
@@ -268,6 +272,7 @@ if __name__ == '__main__':
     os.umask(0o077)
     check_host()
     if opts.action == 'install':
-        install(opts.packages, opts.username, opts.stock_cache, opts.suffix)
+        install(opts.packages, opts.username, opts.stock_cache, opts.suffix,
+                opts.allow_physical_trial)
     else:
         rollback()

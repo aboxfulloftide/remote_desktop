@@ -24,6 +24,34 @@ preflight, installation and each audit of the ten packages. The eight-package
 examples below describe the standard build.
 Never mix packages from different variants.
 
+### Physical lock trial
+
+The experimental ten-package set remains restricted to a VM unless the
+`install` command includes `--allow-physical-trial`. The option is accepted
+only with `--locked-rdp-lab`. It leaves all other installer checks in place.
+The laptop must have a working SSH or console recovery path, and Desktop
+Sharing must be turned off so port 3389 is free. Save open work because
+the package change and reboot interrupt GNOME. A completed preflight saves
+verified stock archives but does not create the configuration backup. The
+installer creates that backup and prints the exact rollback command before
+changing packages.
+
+From the checkout on the laptop, after reviewing the preflight and recovery
+path, use the package and stock cache directories from the same build. Skip
+the first command when its stock cache already exists from a successful
+preflight on the current APT candidates.
+
+```sh
+./deploy-resolute preflight build/resolute/lock6-packages build/resolute/lock6-stock --locked-rdp-lab
+sudo ./deploy-resolute install build/resolute/lock6-packages gateway --locked-rdp-lab --allow-physical-trial --stock-cache build/resolute/lock6-stock
+```
+
+Choose a new stock cache directory if repeating preflight. After installation,
+save the printed rollback command, reboot, and run
+`./deploy-resolute audit --locked-rdp-lab`. Test local login and Windows mstsc
+at 3440 × 1440 before relying on the remote path. The VM results do not
+establish physical graphics or long-duration color behavior.
+
 To reuse the archives during installation, append
 `--stock-cache build/resolute/stock` to the install command. The wrapper
 checks each copy against APT metadata again and stops if any file is

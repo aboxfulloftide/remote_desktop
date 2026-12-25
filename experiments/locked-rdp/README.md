@@ -47,7 +47,11 @@ experiments/locked-rdp/collect-packages "$BUILD_ROOT" "$HOME/lock-packages"
 Copy the package directory and matching checkout to a clean test VM.
 Follow [deployment and recovery](../../docs/deployment.md), adding
 `--locked-rdp-lab` to preflight, install and post-install audit. The
-installer checks for a VM before installing this variant. The backup
+installer checks for a VM by default before installing this variant. A
+physical trial requires the additional `--allow-physical-trial` option on
+`install`, after a successful nonprivileged preflight and a verified local
+recovery path. The option does not bypass the package, port, session or
+backup checks. The backup
 records the suffix so the normal offline rollback command works without
 a variant flag. Use the lab audit after rollback to check all ten stock
 versions. The packages are local builds and the checksums do not authenticate the builder.
