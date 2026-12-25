@@ -1,0 +1,67 @@
+--- a/src/backends/meta-dbus-session-manager.c
++++ b/src/backends/meta-dbus-session-manager.c
+@@ -18,4 +18,5 @@
+
+ #include "config.h"
++#include <systemd/sd-login.h>
+
+ #include "backends/meta-dbus-session-manager.h"
+@@ -488,4 +489,50 @@
+ }
+
++/* Lab only. Keep an existing handover pair on the inactive seat.
++ * Never allow creation of a new session during inhibition. */
++static gboolean
++is_existing_handover (MetaDbusSessionManager *manager,
++                      MetaDbusSession        *session)
++{
++#ifdef HAVE_LOGIND
++  MetaDbusSessionManagerPrivate *priv =
++    meta_dbus_session_manager_get_instance_private (manager);
++  GDBusConnection *bus = meta_dbus_session_manager_get_connection (manager);
++  g_autofree char *peer = meta_dbus_session_get_peer_name (session);
++  g_autofree char *unit = NULL;
++  g_autofree char *display = NULL;
++  g_autofree char *path = NULL;
++  g_autofree char *exe = NULL;
++  g_autoptr (GVariant) result = NULL;
++  guint32 pid;
++
++  if (!bus || !peer ||
++      !(g_str_equal (priv->service_name, "org.gnome.Mutter.RemoteDesktop") ||
++        g_str_equal (priv->service_name, "org.gnome.Mutter.ScreenCast")) ||
++      sd_uid_get_display (getuid (), &display) < 0 ||
++      sd_session_is_active (display) != 0)
++    return FALSE;
++
++  result = g_dbus_connection_call_sync (
++    bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
++    "org.freedesktop.DBus", "GetConnectionUnixProcessID",
++    g_variant_new ("(s)", peer), G_VARIANT_TYPE ("(u)"),
++    G_DBUS_CALL_FLAGS_NONE, 250, NULL, NULL);
++  if (!result)
++    return FALSE;
++
++  g_variant_get (result, "(u)", &pid);
++  if (sd_pid_get_user_unit (pid, &unit) < 0 ||
++      !g_str_equal (unit, "gnome-remote-desktop-handover.service"))
++    return FALSE;
++
++  path = g_strdup_printf ("/proc/%u/exe", pid);
++  exe = g_file_read_link (path, NULL);
++  return g_strcmp0 (exe, "/usr/libexec/gnome-remote-desktop-daemon") == 0;
++#else
++  return FALSE;
++#endif
++}
++
+ void
+ meta_dbus_session_manager_inhibit (MetaDbusSessionManager *session_manager)
+@@ -505,4 +552,7 @@
+           MetaDbusSession *session = META_DBUS_SESSION (value);
+
++          if (is_existing_handover (session_manager, session))
++            continue;
++
+           g_hash_table_iter_steal (&iter);
+           meta_dbus_session_close (session);

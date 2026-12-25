@@ -1,0 +1,41 @@
+# Keeping an authenticated RDP handoff alive during lock
+
+Disposable VM experiment only. These incremental diffs apply to the Ubuntu
+26.04 trees after the existing Resolute handoff patches. The normal build
+and deployment scripts do not apply them. Keep both changes together.
+With the Mutter change alone, entering the correct remote password
+activated the physical console and disconnected the client in testing.
+
+GNOME Shell inhibits remote access on lock. Mutter normally closes existing
+sessions during inhibition. The experiment preserves existing RemoteDesktop
+and ScreenCast sessions for the handover daemon on an inactive display
+session. It checks the D-Bus peer PID, user unit and executable. Creation
+of new sessions stays inhibited. After successful reauthentication from
+inside the inactive desktop, GDM unlocks that session without activating
+its virtual terminal. A separate greeter still handles local reclaim.
+
+## Results
+
+In a software-rendered VM with FreeRDP at 3440×1440, manual lock and a
+15-second idle lock both showed a locked session. The existing TCP
+connection survived password unlock in both cases. The physical seat
+remained on its greeter. The same desktop, session leader, Shell and
+editor survived. Color bars after each unlock had maximum error 2/255.
+Both new ScreenCast and RemoteDesktop creation attempts failed during
+lock. A wrong password left the session locked. Local authentication
+then disconnected RDP and restored the same desktop at 2560×1080.
+The idle delay was restored to 300 seconds.
+
+## Open issues before deployment
+
+- Scope the exception to screen locking and a specific authenticated
+  handoff. The current hook also receives other inhibition requests.
+  Review peer lifetime, PID reuse, inactive session selection and the
+  synchronous bus lookup on the compositor thread.
+- Review GDM behavior if caller identification fails or a handoff ends
+  during password entry. Ensure a remote unlock can never expose the
+  physical desktop on an error path.
+- Check locked clipboard and file redirection, stale frames, competing
+  clients, disconnect during unlock and repeated cycles. See cases I
+  and J in [the test plan](../../docs/TESTS.md).
+- Repeat with Windows mstsc and physical AMD graphics separately.

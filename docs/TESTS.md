@@ -16,6 +16,8 @@ Before each handoff, open an unsaved document with a unique marker and a persist
 | F | Close mstsc, interrupt the network during authentication and during editing, then reconnect or reclaim locally. | No exposed console, orphan session, crash or lost marker. Either authenticated recovery path works. |
 | G | Repeat B and C ten times, including a Wi-Fi to Ethernet switch during one connection. | Reconnection is allowed. No duplicate sessions or stuck displays. Check logs for crashes. |
 | H | Restore the VM snapshot. | Stock login, local display and original package versions return. |
+| I | While connected, lock manually and then repeat with idle lock. Record the established TCP socket and client PID. Wake the lock screen and authenticate inside RDP. | Same socket and client throughout. No desktop content or app input while locked. New capture and control requests fail. Correct credentials restore the original desktop. |
+| J | While remotely locked, reclaim locally and repeat with a transport drop. Check clipboard and file transfer while locked. | No new clipboard or file data crosses the lock. Local reclaim disconnects the client. A lost transport requires authentication and leaves the desktop secured. |
 
 ## Physical AMD and Windows checks
 
