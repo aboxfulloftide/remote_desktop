@@ -1,6 +1,6 @@
 # Remote desktop work status
 
-Updated 2026-12-25 22:44 EST
+Updated 2026-12-25 22:59 EST
 
 ## Goal
 
@@ -98,3 +98,13 @@ The saved recovery command restored all ten lock6 versions in the VM and
 the post-reboot audit passed. The next test uses Windows mstsc against VM
 2225 via an SSH tunnel. Hal is still on lock6. See docs/deployment.md for
 the package-only upgrade and recovery commands.
+
+### Windows clipboard verification
+
+Windows mstsc on the lock8 VM passed the clipboard test. The user reported
+that pasting text copied while locked failed and fresh text pasted after
+unlock. Session 9, leader 3427 and the same TCP connection survived the
+lock. The VM rejected new capture sessions while locked and the user
+handover service recorded zero restarts. Hal passed a fresh upgrade
+simulation with both manifests verified. The live upgrade requires a
+separate SSH terminal and a GNOME sign-out. Hal still runs lock6.
