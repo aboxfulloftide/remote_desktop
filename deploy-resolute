@@ -14,6 +14,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 STANDARD = '+rdphandoff1'
 LOCK_LAB = '+rdphandoff2~lock7'
+LOCK6 = '+rdphandoff2~lock6'
+CLIPBOARD = '+rdphandoff2~lock8'
 BASE = Path('/var/backups/rdp-handoff')
 GROUPS = {
     'gdm3': ['gdm3', 'libgdm1', 'gir1.2-gdm-1.0'],
@@ -47,7 +49,7 @@ def active(unit):
 def versions(suffix=STANDARD):
     pins = dict(line.split() for line in (ROOT / 'patches/resolute/versions').read_text().splitlines())
     result = {p: pins[group] for group, names in GROUPS.items() for p in names}
-    if suffix == LOCK_LAB:
+    if suffix in (LOCK6, LOCK_LAB, CLIPBOARD):
         source, version = (ROOT / 'experiments/locked-rdp/versions').read_text().split()
         require(source == 'gnome-shell', 'Invalid GNOME Shell source pin')
         result.update({'gnome-shell': version, 'gnome-shell-common': version})
@@ -213,13 +215,89 @@ def install(src, account, stock_cache=None, suffix=STANDARD, allow_physical_tria
     print('Installation staged. Reboot to load the new packages.')
 
 
+def stage_variant(src, dest, suffix):
+    pins = versions(suffix)
+    manifest = {}
+    for line in (src / 'SHA256SUMS').read_text().splitlines():
+        sha, filename = line.split()
+        require(filename not in manifest, 'Duplicate package in manifest')
+        manifest[filename] = sha
+    require(len(manifest) == len(pins), 'Expected exactly ten packages')
+    dest.mkdir()
+    for name, version in pins.items():
+        candidates = list(src.glob(f'*-src/{name}_*.deb'))
+        require(len(candidates) == 1, f'Expected one archive for {name}')
+        candidate = candidates[0]
+        key = str(candidate.relative_to(src))
+        require(key in manifest, f'Missing checksum for {name}')
+        archive = dest / candidate.name
+        shutil.copyfile(candidate, archive)
+        validate(archive, name, version + suffix, manifest[key])
+
+
+def clipboard_upgrade(previous, candidate, apply=False, allow_physical=False):
+    pins = versions(CLIPBOARD)
+    audit(LOCK6)
+    check_set(pins, LOCK6)
+    require(not set(out('apt-mark', 'showhold').split()).intersection(pins),
+            'Package hold detected')
+    if apply:
+        require(allow_physical or sp.run(['systemd-detect-virt', '--vm', '--quiet']).returncode == 0,
+                'Physical upgrade requires --allow-physical-trial.')
+        require(active('ssh') or active('ssh.socket'), 'Verify SSH recovery first.')
+        require(not out('ss', '-Htn', 'state', 'established', 'sport = :3389'),
+                'Disconnect the RDP client before upgrading.')
+        BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        require(not BASE.is_symlink() and BASE.stat().st_uid == 0 and
+                not BASE.stat().st_mode & 0o077, 'Backup directory must be private to root')
+    with tempfile.TemporaryDirectory(dir=BASE if apply else None) as tmp:
+        folder = Path(tmp)
+        stage_variant(previous, folder / 'previous', LOCK6)
+        stage_variant(candidate, folder / 'patched', CLIPBOARD)
+        transaction(folder / 'patched', pins)
+        if not apply:
+            print('Both manifests verified. Upgrade simulation passed.')
+            return
+        backup = Path(tempfile.mkdtemp(dir=BASE))
+        (folder / 'previous').rename(backup / 'previous')
+        auto = set(out('apt-mark', 'showauto').split())
+        state = dict(pins=pins, suffix=CLIPBOARD, previous=LOCK6,
+                     auto=sorted(auto.intersection(pins)))
+        (backup / 'state.json').write_text(json.dumps(state))
+        shutil.copyfile(__file__, backup / 'deploy-resolute')
+        (backup / 'deploy-resolute').chmod(0o700)
+        paths = [backup / 'state.json', *sorted((backup / 'previous').glob('*.deb'))]
+        (backup / 'SHA256SUMS').write_text(''.join(
+            f'{digest(p)}  {p.relative_to(backup)}\n' for p in paths))
+        print(f'Recovery command: sudo {backup}/deploy-resolute rollback', flush=True)
+        transaction(folder / 'patched', pins, apply=True)
+        check_set(pins, CLIPBOARD)
+        auto_flags(state)
+        print('Clipboard upgrade staged. Reboot to load the new packages.')
+
+
 def rollback():
     require(ROOT.parent == BASE and ROOT.stat().st_uid == 0 and
             not ROOT.stat().st_mode & 0o077, 'Run the copy inside the root backup directory.')
     run('sha256sum', '-c', 'SHA256SUMS', cwd=ROOT)
     state = json.loads((ROOT / 'state.json').read_text())
     suffix = state.get('suffix', STANDARD)
-    require(suffix in (STANDARD, LOCK_LAB, "+rdphandoff2~lock6"), 'Unknown backup package variant')
+    if state.get('previous') == LOCK6:
+        require(suffix == CLIPBOARD, 'Unknown clipboard upgrade')
+        changes = []
+        for name, version in state['pins'].items():
+            actual = installed(name)
+            if actual == version + LOCK6 + ' installed':
+                continue
+            require(actual == version + CLIPBOARD + ' installed',
+                    f'Refusing to replace unrelated update to {name}')
+            changes.append(name)
+        transaction(ROOT / 'previous', changes, apply=True)
+        check_set(state['pins'], LOCK6)
+        auto_flags(state)
+        print('Restored lock6 packages. Reboot to finish.')
+        return
+    require(suffix in (STANDARD, LOCK_LAB, LOCK6), 'Unknown backup package variant')
     changes = []
     for p, v in state['pins'].items():
         actual = installed(p)
@@ -256,12 +334,22 @@ if __name__ == '__main__':
     trial.add_argument('packages', type=Path)
     trial.add_argument('destination', type=Path)
     actions.add_parser('rollback')
+    for name in ('clipboard-preflight', 'clipboard-upgrade'):
+        upgrade = actions.add_parser(name)
+        upgrade.add_argument('previous', type=Path)
+        upgrade.add_argument('candidate', type=Path)
+    upgrade.add_argument('--allow-physical-trial', action='store_true')
     report = actions.add_parser('audit')
+    report.add_argument('--clipboard-trial', action='store_const', dest='suffix', const=CLIPBOARD)
+    report.add_argument('--lock6', action='store_const', dest='suffix', const=LOCK6)
     for action in (setup, trial, report):
         action.add_argument('--locked-rdp-lab', action='store_const', dest='suffix',
                             const=LOCK_LAB, default=STANDARD,
                             help='Select the experimental lock package set, VM-only by default')
     opts = parser.parse_args()
+    if opts.action == 'clipboard-preflight':
+        clipboard_upgrade(opts.previous, opts.candidate)
+        sys.exit(0)
     if opts.action == 'preflight':
         preflight(opts.packages, opts.destination.resolve(), opts.suffix)
         sys.exit(0)
@@ -271,7 +359,10 @@ if __name__ == '__main__':
     require(os.geteuid() == 0, 'Run with sudo from a tested SSH or text console.')
     os.umask(0o077)
     check_host()
-    if opts.action == 'install':
+    if opts.action == 'clipboard-upgrade':
+        clipboard_upgrade(opts.previous, opts.candidate, apply=True,
+                          allow_physical=opts.allow_physical_trial)
+    elif opts.action == 'install':
         install(opts.packages, opts.username, opts.stock_cache, opts.suffix,
                 opts.allow_physical_trial)
     else:

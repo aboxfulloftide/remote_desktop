@@ -52,6 +52,21 @@ Test a file selection and confirm no file contents are transferred. Check
 that the remote connection survives the lock and that new clipboard data
 works again after unlock.
 
+### Windows clipboard test on the lab VM
+
+On Windows, open PowerShell and keep this SSH tunnel open during the test.
+
+```powershell
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:15389:127.0.0.1:15389 matheau@192.168.1.50
+```
+
+Open a second PowerShell window and run `mstsc /v:127.0.0.1:15389 /prompt`.
+In Show Options → Local Resources, enable Clipboard. Use the disposable
+VM's gateway and lab accounts. The lab passwords are in the private files
+`~/.local/share/rdp-lab/gateway` and `~/.local/share/rdp-lab/pass` on Hal.
+Use synthetic text in Notepad and GNOME Text Editor. Use fresh markers
+after unlocking. Close the test window and stop the tunnel with Ctrl+C.
+
 ## Restart with a desktop already running
 
 In the disposable VM, sign in locally, open the marker editor and record

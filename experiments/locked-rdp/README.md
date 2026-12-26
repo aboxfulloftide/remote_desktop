@@ -70,8 +70,14 @@ Build the two affected components in a fresh disposable builder directory.
 BUILD_ROOT="$HOME/clipboard-build" ./build-packages.sh patches --locked-rdp-lab --clipboard-trial gnome-remote-desktop mutter
 ```
 
-The normal lock7 collector and installer still select lock7. The clipboard
-trial is for a disposable VM with the existing lock7 stack.
+For a full clipboard build omit the two package names. Then run
+
+```bash
+experiments/locked-rdp/collect-packages "$HOME/clipboard-build" "$HOME/clipboard-packages" --clipboard-trial
+```
+
+The default remains lock7. For the full lock8 trial on a lock6 host see
+[the upgrade and rollback procedure](../../docs/deployment.md#clipboard-upgrade-from-lock6).
 
 ### Restarting the system RDP service after local login
 

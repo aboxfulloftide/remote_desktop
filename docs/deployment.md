@@ -24,6 +24,32 @@ preflight, installation and each audit of the ten packages. The eight-package
 examples below describe the standard build.
 Never mix packages from different variants.
 
+### Clipboard upgrade from lock6
+
+The clipboard trial uses all ten lock8 packages. The upgrade checks the
+installed lock6 versions, validates both manifests and simulates the
+transaction. It preserves the existing RDP credentials and configuration.
+The recovery command restores lock6 from the backup created at upgrade time.
+
+Run the preflight from the checkout as the desktop user.
+
+```sh
+./deploy-resolute clipboard-preflight build/resolute/lock6-packages build/resolute/lock8-packages
+```
+
+For an upgrade, save work, disconnect RDP and sign out of GNOME. Use a
+tested SSH terminal. On physical hardware the command requires the explicit
+physical trial flag. Omit that flag in the VM.
+
+```sh
+sudo ./deploy-resolute clipboard-upgrade build/resolute/lock6-packages build/resolute/lock8-packages --allow-physical-trial
+```
+
+Save the printed recovery command before rebooting. After reboot, use
+`./deploy-resolute audit --clipboard-trial` and repeat the clipboard tests.
+To restore lock6, sign out and run the recovery command over SSH, reboot,
+then run `./deploy-resolute audit --lock6`.
+
 ### Physical lock trial
 
 The experimental ten-package set remains restricted to a VM unless the

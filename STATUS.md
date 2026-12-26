@@ -1,6 +1,6 @@
 # Remote desktop work status
 
-Updated 2026-12-25 21:41 EST
+Updated 2026-12-25 22:44 EST
 
 ## Goal
 
@@ -79,3 +79,22 @@ At 19:32:30 EST the display was still clear, 22 minutes 20 seconds into the comp
 Hal runs lock6, which disables the clipboard channel for the entire handover. The opt-in lock8 VM build uses patched Mutter and GNOME Remote Desktop on the lock7 stack. With FreeRDP and X11 clipboard tools, text including Greek characters transferred in both directions before and after lock. While locked, attempts to paste a previously advertised desktop marker and fresh markers from either side failed. The original desktop and connection survived unlock. An earlier test exposed escaped Unicode on incoming text, corrected with explicit UTF-16LE conversion.
 
 The VM logged a lock request timeout during a manual handover service restart while the desktop was inactive. Review that path and test in-flight transfers, file selections and Windows mstsc before installing on Hal. The current physical installation still needs a tested upgrade and rollback path.
+
+### Complete clipboard upgrade and rollback
+
+Built all ten lock8 packages from fresh source, verified both the lock6
+and lock8 manifests, and simulated the upgrade on Hal. The VM upgraded
+from lock6 to lock8 and passed the version audit after reboot. Restarting
+system RDP after local login preserved the original desktop and editor.
+Unicode copy and paste passed in both directions before and after unlocking.
+The locked desktop blocked fresh transfers and a previously advertised text
+selection. After disconnect, the desktop passed the lock check both before
+and after restarting the user handover service. The boot journal showed
+zero crashes, automatic restarts or lock errors. The earlier timeout occurred
+during a manual restart with a new login in progress. The disconnected test
+does not rule out that timing race.
+
+The saved recovery command restored all ten lock6 versions in the VM and
+the post-reboot audit passed. The next test uses Windows mstsc against VM
+2225 via an SSH tunnel. Hal is still on lock6. See docs/deployment.md for
+the package-only upgrade and recovery commands.
