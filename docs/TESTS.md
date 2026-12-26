@@ -37,6 +37,21 @@ desktop. A greeter alone does not prove the background desktop locked.
 Finally, sign in locally during a connection and verify the foreground
 desktop stays unlocked after the handover daemon releases the transport.
 
+## Clipboard trial
+
+Use disposable strings on each side. Enable clipboard sharing in the
+client. Copy a Unicode text marker from the client into the desktop editor,
+then copy a different marker from the editor to the client. Repeat with
+a fresh marker after unlocking the same connection.
+
+While locked, change the selection on each side independently. A new
+marker must never reach the other side. Also try requesting an advertised
+text selection from before the lock and interrupting an outstanding read
+with a lock. Check that the service denies reads and writes until unlock.
+Test a file selection and confirm no file contents are transferred. Check
+that the remote connection survives the lock and that new clipboard data
+works again after unlock.
+
 ## Restart with a desktop already running
 
 In the disposable VM, sign in locally, open the marker editor and record

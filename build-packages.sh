@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: build-packages.sh <patches-dir> [--locked-rdp-lab] [package...]
+# Usage: build-packages.sh <patches-dir> [--locked-rdp-lab [--clipboard-trial]] [package...]
 set -euo pipefail
 patches=$(realpath "${1:?provide the patches directory}")
 shift
@@ -7,6 +7,10 @@ suffix=+rdphandoff1
 if [[ ${1:-} == --locked-rdp-lab ]]; then
   trial=$(realpath "$(dirname "$0")/experiments/locked-rdp")
   suffix=+rdphandoff2~lock7
+  shift
+fi
+if [[ ${1:-} == --clipboard-trial && $suffix != +rdphandoff1 ]]; then
+  suffix=+rdphandoff2~lock8
   shift
 fi
 packages=("$@")
@@ -67,6 +71,9 @@ for pkg in "${packages[@]}"; do
   fi
   if [[ $suffix != +rdphandoff1 ]]; then
     patch --batch --forward --fuzz=0 -p1 < "$trial/$pkg.patch"
+    if [[ $suffix == +rdphandoff2~lock8 && -f "$trial/$pkg-clipboard.patch" ]]; then
+      patch --batch --forward --fuzz=0 -p1 < "$trial/$pkg-clipboard.patch"
+    fi
   fi
   DEBEMAIL="rdp-handoff@localhost" DEBFULLNAME="rdp-handoff" \
     dch --newversion "$(dpkg-parsechangelog -S Version)$suffix" \

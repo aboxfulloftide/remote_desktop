@@ -1,0 +1,163 @@
+--- a/src/backends/meta-dbus-session-manager.c
++++ b/src/backends/meta-dbus-session-manager.c
+@@ -25,6 +25,7 @@
+
+ #include "backends/meta-backend-private.h"
+ #include "backends/meta-dbus-session-watcher.h"
++#include "backends/meta-remote-desktop-session.h"
+
+ enum
+ {
+@@ -556,6 +557,15 @@
+ #endif
+ }
+
++gboolean
++meta_dbus_session_manager_is_inhibited (MetaDbusSessionManager *session_manager)
++{
++  MetaDbusSessionManagerPrivate *priv =
++    meta_dbus_session_manager_get_instance_private (session_manager);
++
++  return priv->inhibit_count > 0;
++}
++
+ void
+ meta_dbus_session_manager_inhibit (MetaDbusSessionManager *session_manager,
+                                    gboolean                screen_lock)
+@@ -576,7 +586,12 @@
+
+           if (screen_lock && priv->inhibit_count == 1 &&
+               is_existing_handover (session_manager, session))
+-            continue;
++            {
++              if (META_IS_REMOTE_DESKTOP_SESSION (session))
++                meta_remote_desktop_session_suspend_clipboard (
++                  META_REMOTE_DESKTOP_SESSION (session));
++              continue;
++            }
+
+           g_hash_table_iter_steal (&iter);
+           meta_dbus_session_close (session);
+--- a/src/backends/meta-dbus-session-manager.h
++++ b/src/backends/meta-dbus-session-manager.h
+@@ -45,6 +45,8 @@
+ MetaDbusSession * meta_dbus_session_manager_get_session (MetaDbusSessionManager *session_manager,
+                                                          const char             *session_id);
+
++gboolean meta_dbus_session_manager_is_inhibited (MetaDbusSessionManager *session_manager);
++
+ void meta_dbus_session_manager_inhibit (MetaDbusSessionManager *session_manager,
+                                         gboolean                screen_lock);
+
+--- a/src/backends/meta-remote-desktop-session.c
++++ b/src/backends/meta-remote-desktop-session.c
+@@ -1343,7 +1343,8 @@
+                             MetaSelectionSource      *owner,
+                             MetaRemoteDesktopSession *session)
+ {
+-  if (selection_type != META_SELECTION_CLIPBOARD)
++  if (selection_type != META_SELECTION_CLIPBOARD ||
++      meta_dbus_session_manager_is_inhibited (session->session_manager))
+     return;
+
+   emit_owner_changed (session, owner);
+@@ -1364,6 +1365,14 @@
+   meta_topic (META_DEBUG_REMOTE_DESKTOP,
+               "Enable clipboard for %s",
+               g_dbus_method_invocation_get_sender (invocation));
++
++  if (meta_dbus_session_manager_is_inhibited (session->session_manager))
++    {
++      g_dbus_method_invocation_return_error_literal (invocation, G_DBUS_ERROR,
++                                                     G_DBUS_ERROR_ACCESS_DENIED,
++                                                     "Clipboard inhibited");
++      return TRUE;
++    }
+
+   if (session->is_clipboard_enabled)
+     {
+@@ -1493,6 +1502,13 @@
+   session->read_data = NULL;
+ }
+
++void
++meta_remote_desktop_session_suspend_clipboard (MetaRemoteDesktopSession *session)
++{
++  cancel_selection_read (session);
++  reset_current_selection_source (session);
++}
++
+ static gboolean
+ handle_disable_clipboard (MetaDBusRemoteDesktopSession *skeleton,
+                           GDBusMethodInvocation        *invocation)
+@@ -1531,6 +1547,14 @@
+   MetaRemoteDesktopSession *session = META_REMOTE_DESKTOP_SESSION (skeleton);
+   g_autoptr (GVariant) mime_types_variant = NULL;
+   g_autoptr (GError) error = NULL;
++
++  if (meta_dbus_session_manager_is_inhibited (session->session_manager))
++    {
++      g_dbus_method_invocation_return_error_literal (invocation, G_DBUS_ERROR,
++                                                     G_DBUS_ERROR_ACCESS_DENIED,
++                                                     "Clipboard inhibited");
++      return TRUE;
++    }
+
+   if (!session->is_clipboard_enabled)
+     {
+@@ -1655,6 +1679,14 @@
+               "Write selection for %s",
+               g_dbus_method_invocation_get_sender (invocation));
+
++  if (meta_dbus_session_manager_is_inhibited (session->session_manager))
++    {
++      g_dbus_method_invocation_return_error_literal (invocation, G_DBUS_ERROR,
++                                                     G_DBUS_ERROR_ACCESS_DENIED,
++                                                     "Clipboard inhibited");
++      return TRUE;
++    }
++
+   if (!session->is_clipboard_enabled)
+     {
+       g_dbus_method_invocation_return_error (invocation, G_DBUS_ERROR,
+@@ -1740,6 +1772,14 @@
+   meta_topic (META_DEBUG_REMOTE_DESKTOP,
+               "Write selection done for %s",
+               g_dbus_method_invocation_get_sender (invocation));
++
++  if (meta_dbus_session_manager_is_inhibited (session->session_manager))
++    {
++      g_dbus_method_invocation_return_error_literal (invocation, G_DBUS_ERROR,
++                                                     G_DBUS_ERROR_ACCESS_DENIED,
++                                                     "Clipboard inhibited");
++      return TRUE;
++    }
+
+   if (!session->is_clipboard_enabled)
+     {
+@@ -1848,6 +1888,14 @@
+   meta_topic (META_DEBUG_REMOTE_DESKTOP,
+               "Read selection for %s",
+               g_dbus_method_invocation_get_sender (invocation));
++
++  if (meta_dbus_session_manager_is_inhibited (session->session_manager))
++    {
++      g_dbus_method_invocation_return_error_literal (invocation, G_DBUS_ERROR,
++                                                     G_DBUS_ERROR_ACCESS_DENIED,
++                                                     "Clipboard inhibited");
++      return TRUE;
++    }
+
+   if (!session->is_clipboard_enabled)
+     {
+--- a/src/backends/meta-remote-desktop-session.h
++++ b/src/backends/meta-remote-desktop-session.h
+@@ -49,6 +49,8 @@
+                                                      const char               *mapping_id);
+
++void meta_remote_desktop_session_suspend_clipboard (MetaRemoteDesktopSession *session);
++
+ META_EXPORT_TEST
+ void meta_remote_desktop_session_request_transfer (MetaRemoteDesktopSession  *session,
+                                                    const char                *mime_type,
+                                                    GTask                     *task);

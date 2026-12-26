@@ -56,6 +56,23 @@ records the suffix so the normal offline rollback command works without
 a variant flag. Use the lab audit after rollback to check all ten stock
 versions. The packages are local builds and the checksums do not authenticate the builder.
 
+### Plain text clipboard trial
+
+The separate lock8 experiment adds two incremental patches to the lock7
+build. It enables text formats in the handover clipboard channel, excludes
+file formats and checks Mutter inhibition on selection calls. Locking
+cancels pending reads and removes the remote selection owner. See the
+[clipboard checks](../../docs/TESTS.md#clipboard-trial).
+
+Build the two affected components in a fresh disposable builder directory.
+
+```bash
+BUILD_ROOT="$HOME/clipboard-build" ./build-packages.sh patches --locked-rdp-lab --clipboard-trial gnome-remote-desktop mutter
+```
+
+The normal lock7 collector and installer still select lock7. The clipboard
+trial is for a disposable VM with the existing lock7 stack.
+
 ### Restarting the system RDP service after local login
 
 Lock7 handles existing GDM displays through the same callback as new

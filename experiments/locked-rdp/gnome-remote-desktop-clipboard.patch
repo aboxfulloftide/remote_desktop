@@ -1,0 +1,138 @@
+--- a/src/grd-clipboard-rdp.c
++++ b/src/grd-clipboard-rdp.c
+@@ -20,6 +20,7 @@
+ #include "config.h"
+
+ #include "grd-clipboard-rdp.h"
++#include "grd-context.h"
+
+ #include <glib/gstdio.h>
+ #include <winpr/clipboard.h>
+@@ -123,6 +124,7 @@
+   GrdRdpFuseClipboard *rdp_fuse_clipboard;
+   GHashTable *format_data_cache;
+
++  gboolean text_only;
+   GrdMimeType which_unicode_format;
+   ServerFormatDataRequestContext *format_data_request_context;
+
+@@ -398,6 +400,20 @@
+ {
+   GrdClipboardRdp *clipboard_rdp = GRD_CLIPBOARD_RDP (clipboard);
+
++  if (clipboard_rdp->text_only)
++    {
++      for (GList *l = mime_type_list, *next; l; l = next)
++        {
++          GrdMimeType type = GPOINTER_TO_UINT (l->data);
++
++          next = l->next;
++          if (type != GRD_MIME_TYPE_TEXT_PLAIN &&
++              type != GRD_MIME_TYPE_TEXT_PLAIN_UTF8 &&
++              type != GRD_MIME_TYPE_TEXT_UTF8_STRING)
++            mime_type_list = g_list_delete_link (mime_type_list, l);
++        }
++    }
++
+   remove_duplicated_clipboard_mime_types (clipboard_rdp, &mime_type_list);
+   if (!mime_type_list)
+     return;
+@@ -1112,6 +1128,11 @@
+   for (i = 0; i < format_list->numFormats; ++i)
+     {
+       mime_type = GRD_MIME_TYPE_NONE;
++
++      if (clipboard_rdp->text_only &&
++          format_list->formats[i].formatId != CF_UNICODETEXT &&
++          format_list->formats[i].formatId != CF_TEXT)
++        continue;
+
+       /**
+        * First check formats with dynamically assigned format ids. These formats
+@@ -1597,6 +1618,15 @@
+   gboolean needs_conversion = FALSE;
+
+   dst_format_id = format_data_request->requestedFormatId;
++  if (clipboard_rdp->text_only && dst_format_id != CF_TEXT &&
++      dst_format_id != CF_UNICODETEXT)
++    {
++      format_data_response.common.msgType = CB_FORMAT_DATA_RESPONSE;
++      format_data_response.common.msgFlags = CB_RESPONSE_FAIL;
++      return cliprdr_context->ServerFormatDataResponse (cliprdr_context,
++                                                        &format_data_response);
++    }
++
+   switch (dst_format_id)
+     {
+     case CF_TEXT:
+@@ -1819,6 +1819,32 @@
+
+   *dst_size = 0;
+
++  /* WinPR's text/plain conversion can escape non-ASCII characters.
++   * CF_UNICODETEXT is a NUL-terminated UTF-16LE string. */
++  if (clipboard_rdp->text_only && src_format_id == CF_UNICODETEXT)
++    {
++      gsize length = 0;
++      gsize bytes_written = 0;
++      char *utf8;
++
++      if (src_size % 2 != 0)
++        return NULL;
++
++      while (length < src_size && (src_data[length] || src_data[length + 1]))
++        length += 2;
++
++      utf8 = g_convert ((const char *) src_data, length, "UTF-8", "UTF-16LE",
++                        NULL, &bytes_written, NULL);
++      if (!utf8 || bytes_written > G_MAXUINT32)
++        {
++          g_free (utf8);
++          return NULL;
++        }
++
++      *dst_size = bytes_written;
++      return (uint8_t *) utf8;
++    }
++
+   switch (mime_type)
+     {
+     case GRD_MIME_TYPE_TEXT_PLAIN_UTF8:
+@@ -2433,15 +2463,18 @@
+
+   clipboard_rdp->cliprdr_context = cliprdr_context;
+   clipboard_rdp->relieve_filename_restriction = relieve_filename_restriction;
++  clipboard_rdp->text_only =
++    grd_context_get_runtime_mode (grd_session_get_context (GRD_SESSION (session_rdp))) ==
++    GRD_RUNTIME_MODE_HANDOVER;
+
+   clipboard = GRD_CLIPBOARD (clipboard_rdp);
+   grd_clipboard_initialize (clipboard, GRD_SESSION (session_rdp));
+
+   cliprdr_context->useLongFormatNames = TRUE;
+-  cliprdr_context->streamFileClipEnabled = TRUE;
+-  cliprdr_context->fileClipNoFilePaths = TRUE;
+-  cliprdr_context->canLockClipData = TRUE;
+-  cliprdr_context->hasHugeFileSupport = TRUE;
++  cliprdr_context->streamFileClipEnabled = !clipboard_rdp->text_only;
++  cliprdr_context->fileClipNoFilePaths = !clipboard_rdp->text_only;
++  cliprdr_context->canLockClipData = !clipboard_rdp->text_only;
++  cliprdr_context->hasHugeFileSupport = !clipboard_rdp->text_only;
+
+   cliprdr_context->ClientCapabilities = cliprdr_client_capabilities;
+   cliprdr_context->TempDirectory = cliprdr_temp_directory;
+--- a/src/grd-session-rdp.c
++++ b/src/grd-session-rdp.c
+@@ -1984,11 +1984,7 @@
+                                          rdp_peer_context->vcm,
+                                          get_max_monitor_count (session_rdp));
+     }
+-  /* The trial keeps the transport through lock. Do not start clipboard
+-   * or clipboard file transfers until lock-aware gating is implemented. */
+-  if (grd_context_get_runtime_mode (grd_session_get_context (GRD_SESSION (session_rdp))) !=
+-      GRD_RUNTIME_MODE_HANDOVER &&
+-      WTSVirtualChannelManagerIsChannelJoined (vcm, CLIPRDR_SVC_CHANNEL_NAME))
++  if (WTSVirtualChannelManagerIsChannelJoined (vcm, CLIPRDR_SVC_CHANNEL_NAME))
+     {
+       uint32_t os_major_type =
+         freerdp_settings_get_uint32 (rdp_settings, FreeRDP_OsMajorType);

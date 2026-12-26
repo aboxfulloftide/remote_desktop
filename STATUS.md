@@ -1,6 +1,6 @@
 # Remote desktop work status
 
-Updated 2026-12-25 19:32 EST
+Updated 2026-12-25 21:41 EST
 
 ## Goal
 
@@ -73,3 +73,9 @@ The comparison session started at 19:10:10 EST on December 25. Hal logged the fi
 At 19:19:55 EST the user reported a clear image after 9 minutes 45 seconds on the same 3440 × 1440 connection without VAAPI. The earlier accelerated run showed corruption within 2 minutes 15 seconds. The temporary override remains in effect for the current login. Removed extra debug logging from the configuration for the next service start. A longer Windows run will help confirm the workaround.
 
 At 19:32:30 EST the display was still clear, 22 minutes 20 seconds into the comparison. Installed the persistent user drop-in from contrib/90-rdp-color.conf on Hal. The user service manager resolved the same LIBVA_DRIVERS_PATH as the successful test and will create the empty driver directory on startup. The original RDP connection remained active. Verify the next connection after reboot.
+
+### Clipboard trial
+
+Hal runs lock6, which disables the clipboard channel for the entire handover. The opt-in lock8 VM build uses patched Mutter and GNOME Remote Desktop on the lock7 stack. With FreeRDP and X11 clipboard tools, text including Greek characters transferred in both directions before and after lock. While locked, attempts to paste a previously advertised desktop marker and fresh markers from either side failed. The original desktop and connection survived unlock. An earlier test exposed escaped Unicode on incoming text, corrected with explicit UTF-16LE conversion.
+
+The VM logged a lock request timeout during a manual handover service restart while the desktop was inactive. Review that path and test in-flight transfers, file selections and Windows mstsc before installing on Hal. The current physical installation still needs a tested upgrade and rollback path.
