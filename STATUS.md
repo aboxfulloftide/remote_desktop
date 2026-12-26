@@ -1,6 +1,6 @@
 # Remote desktop work status
 
-Updated 2026-12-25 19:04 EST
+Updated 2026-12-25 19:32 EST
 
 ## Goal
 
@@ -61,3 +61,15 @@ The clean lock7 build passed all ten checksums and the VM package audit after re
 ### Windows color corruption
 
 The screenshot on Minerva shows green and purple blocks over parts of the desktop. The session ran from 18:47:37 through local reclaim at 18:54:31 EST. Hal initialized AMD VAAPI and Windows advertised AVC420 and AVC444. To verify actual encoding, a temporary user service override on Hal enables VAAPI timing logs for the next connection. Check for [HWAccel.VAAPI] EncodeFrame[Times] in the user handover journal. Remove the override after the test and restart the user service while local. The file is under $XDG_RUNTIME_DIR/systemd/user/gnome-remote-desktop-handover.service.d/90-color-diagnostics.conf.
+
+### Windows color test, December 25, 2026
+
+Hal's first desktop frame at 3440 × 1440 was logged at 19:05:33 EST (00:05:33 UTC December 26). The user reported being connected at 19:05:49 EST. The AMD VAAPI encoder logged 154 frame timing records by that check. Use the first frame as the start of the color test.
+
+At 19:07:48 EST the user reported severe corruption while still connected, 135 seconds after the first frame. Hal logged a VAAPI H.264 High encode session and 1,125 timing records by that point. The kernel journal showed no matching GPU reset or fault. A temporary runtime override for the user handover service points libva at an empty driver directory for the next service start. The current connection is still using the original encoder. Verify the fallback in the log after reconnect.
+
+The comparison session started at 19:10:10 EST on December 25. Hal logged the first 3440 × 1440 frame and confirmed that VAAPI initialization failed as intended with the temporary empty driver directory. Windows advertised the same H.264 capabilities. The five-minute mark is 19:15:10 EST.
+
+At 19:19:55 EST the user reported a clear image after 9 minutes 45 seconds on the same 3440 × 1440 connection without VAAPI. The earlier accelerated run showed corruption within 2 minutes 15 seconds. The temporary override remains in effect for the current login. Removed extra debug logging from the configuration for the next service start. A longer Windows run will help confirm the workaround.
+
+At 19:32:30 EST the display was still clear, 22 minutes 20 seconds into the comparison. Installed the persistent user drop-in from contrib/90-rdp-color.conf on Hal. The user service manager resolved the same LIBVA_DRIVERS_PATH as the successful test and will create the empty driver directory on startup. The original RDP connection remained active. Verify the next connection after reboot.

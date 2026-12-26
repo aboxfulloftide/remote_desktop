@@ -108,6 +108,30 @@ encoding. Remove the drop-in to restore the default on future greeters.
 If the physical screen goes black during reclaim and the NVIDIA kernel
 driver reports allocation failures, free GPU memory before trying again.
 
+### Windows RDP color corruption on AMD
+
+On Hal, Windows Remote Desktop displayed green and purple blocks at
+3440 × 1440 within 135 seconds of starting a VAAPI H.264 session. With
+VAAPI disabled for the user handover service the display stayed clear
+for over 22 minutes. The fallback may use more CPU or bandwidth.
+
+To apply the workaround for the desktop user, run from the repository root.
+
+```bash
+install -D -m 0644 contrib/90-rdp-color.conf \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/gnome-remote-desktop-handover.service.d/90-rdp-color.conf"
+systemctl --user daemon-reload
+```
+
+The service creates an empty driver directory at startup. The setting
+takes effect at the next service start, including after reboot. To apply
+it immediately, return to the local desktop and restart
+`gnome-remote-desktop-handover.service` with `systemctl --user restart`.
+Restarting during remote use disconnects the client. After connecting,
+check the user service journal for `Did not initialize VAAPI`.
+To restore hardware encoding, remove the drop-in and reload the user
+service manager before the next service start.
+
 ### Optional software cursor for the Ubuntu Wayland session
 
 If GNOME Shell crashes while the physical console reclaims the session,
