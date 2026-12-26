@@ -42,8 +42,8 @@ the first command when its stock cache already exists from a successful
 preflight on the current APT candidates.
 
 ```sh
-./deploy-resolute preflight build/resolute/lock6-packages build/resolute/lock6-stock --locked-rdp-lab
-sudo ./deploy-resolute install build/resolute/lock6-packages gateway --locked-rdp-lab --allow-physical-trial --stock-cache build/resolute/lock6-stock
+./deploy-resolute preflight build/resolute/lock7-packages build/resolute/lock7-stock --locked-rdp-lab
+sudo ./deploy-resolute install build/resolute/lock7-packages gateway --locked-rdp-lab --allow-physical-trial --stock-cache build/resolute/lock7-stock
 ```
 
 Choose a new stock cache directory if repeating preflight. After installation,

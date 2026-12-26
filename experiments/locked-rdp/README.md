@@ -16,7 +16,7 @@ its virtual terminal. A separate greeter still handles local reclaim.
 
 ## Packaged trial
 
-The `+rdphandoff2~lock6` set adds GNOME Shell and gnome-shell-common to
+The `+rdphandoff2~lock7` set adds GNOME Shell and gnome-shell-common to
 the eight original packages. Only Shell's locked `unlock-dialog` mode
 uses Mutter's `inhibit_for_lock` method. Other callers retain the ordinary
 stop-sharing behavior. If the new method is missing, Shell calls the
@@ -55,6 +55,15 @@ backup checks. The backup
 records the suffix so the normal offline rollback command works without
 a variant flag. Use the lab audit after rollback to check all ten stock
 versions. The packages are local builds and the checksums do not authenticate the builder.
+
+### Restarting the system RDP service after local login
+
+Lock7 handles existing GDM displays through the same callback as new
+displays. The callback watches for a remote interface on a local display.
+Lock6 skipped this watcher on startup, leaving the client at the greeter
+after a service restart. The VM reproduced the loop with lock6 and resumed
+the original session with the rebuilt system daemon. The test used the
+lock6 stack with a temporary system service override for the new daemon.
 
 ### Competing clients and interrupted login
 

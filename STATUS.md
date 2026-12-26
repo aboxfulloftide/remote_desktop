@@ -1,20 +1,26 @@
 # Remote desktop work status
 
-Updated 2026-12-25 17:34 EST
+Updated 2026-12-25 19:04 EST
 
 ## Goal
 
 Connect from Windows to the laptop's existing GNOME desktop, including after the laptop locks, and resume the same applications and session. The Windows monitor is 3440 × 1440. The laptop's local screen may lock while the remote client has control.
 
-## Current state
+## Authentication requirement
+
+Remote login must use the existing Ubuntu account and its current OS password. A separately provisioned RDP username or password, including a copy of the OS password, fails this requirement. Hal is running the lock6 GNOME Remote Desktop package. Its system RDP service currently checks a separately configured credential before GDM can authenticate the Ubuntu user.
+
+Acceptance test in the VM: connect from Windows after boot using only the Ubuntu account, resume the same desktop after locking, then change the password through Ubuntu. On a fresh connection the new password must work and the previous password must fail without updating any RDP credentials. Preserve account lockout and login restrictions.
+
+## Earlier VM results
 
 The complete `+rdphandoff2~lock6` ten-package set was built from fresh source and installed in disposable VM 2225. The source changes are in this repository.
 
 The VM tests confirmed that a second remote client can take control of the same desktop, cancel its login without disturbing the first client, and yield control back to a local console login. The interrupted-login test previously crashed the handover daemon. The lock5 change stopped that observed crash and left the inactive desktop locked after the connection ended. In the checked run, the current boot had no handover daemon restart or lock error.
 
-## Open issue
+## Earlier reconnect tests
 
-An immediate reconnect after interrupted authentication had stalled at the GDM login screen. The lock6 change passed the targeted VM test and the complete clean-build test. The package set is **not ready to install on the laptop**. Physical AMD and Windows checks remain.
+An immediate reconnect after interrupted authentication had stalled at the GDM login screen. The lock6 change passed the targeted VM test and the complete clean-build test. The physical trial is documented below.
 
 On December 25, a repeat login accepted the password and cleared `LockedHint`, but left the original desktop inactive while the handover object remained waiting. Restarting only the user's `gnome-remote-desktop-handover.service` in the disposable VM completed the pending transfer. The same session, Shell, and editor processes survived, and the remote color bars appeared. This narrows the failure to handover state or notification handling in the running service. It is a diagnostic recovery, not a fix.
 
@@ -24,20 +30,34 @@ The two-client VM run passed cancellation, takeover at 1920 × 1080, local recla
 
 With the complete fresh lock6 set installed, VM 2225 passed the same interrupted-login and immediate reconnect check. The desktop stayed locked after the interruption, new Mutter capture sessions were denied, the pending property reset to false, and the next login resumed the original session, Shell, and editor. Manual lock and unlock kept the remote transport, local login reclaimed the desktop, and the 3440 × 1440 synthetic color check had maximum channel error 2/255. The fresh boot journal had 6 RDP server starts, 7 graphics negotiations, zero crash records, zero handover restarts, and zero lock errors. `dpkg --audit` was clear.
 
-## Activity right now
+## Pretrial preparation
 
-Four QEMU lab VMs are running, including the disposable target on port 2225. No build or test client is active. The fresh build finished successfully. The ten archives are in `build/resolute/lock6-packages` with a verified `SHA256SUMS` manifest. VM 2225 passed `deploy-resolute audit --locked-rdp-lab` for all ten installed packages after reboot. The laptop's GNOME packages and configuration have not been changed.
+The fresh build finished successfully. The ten archives are in `build/resolute/lock6-packages` with a verified `SHA256SUMS` manifest. VM 2225 passed `deploy-resolute audit --locked-rdp-lab` for all ten installed packages after reboot. The laptop's GNOME packages and configuration have not been changed.
 
 The laptop read-only audit found Ubuntu 26.04.1 with the ten expected stock package versions and matching APT candidates. `dpkg --audit` had no findings, and `setup-handoff-user.sh --check` reported that GNOME starts on the desktop. The user's current Desktop Sharing service is enabled and owns port 3389. A live trial must first move away from that connection and turn Desktop Sharing off. The experimental installer requires an explicit physical trial option.
 
 The nonprivileged physical preflight passed its APT transaction simulation. Ten verified stock archives are saved in `build/resolute/lock6-stock`. No laptop packages or configuration were changed. The installer now has an explicit `--allow-physical-trial` option for the lock set, while the default VM restriction remains. Its twelve offline deployment tests pass. The physical installation command and rollback sequence are documented in `docs/deployment.md`.
 
-## Next work
-
-1. Finish the handover authorization and locked clipboard review. Clipboard and clipboard file transfer are disabled for the entire experimental handover connection.
-2. Prepare an explicit physical trial path with a verified rollback, independent access, and the current Desktop Sharing service turned off at the scheduled changeover.
-3. Test Windows mstsc on the laptop's AMD graphics, including 3440 × 1440, idle lock, reconnect, and color after sustained use.
-
 The test plan is in `docs/TESTS.md`. The experiment notes are in `experiments/locked-rdp/README.md`. Test VMs and build artifacts are under `~/.local/share/rdp-lab` and `build/resolute`.
 
 This file is the durable progress record. Update it after each confirmed result or change in direction.
+
+### Physical login trial, December 25 at 18:43 EST
+
+Windows reached the remote GDM greeter. After password entry Hal switched the local seat, but Windows returned to the greeter. On inspection the existing user session (2) was back in the foreground. GDM reported the same remote client ID on that session and on the remote greeter (c2), while the RDP dispatcher exposed a handover only for c2. The user daemon logged a lock request timeout at 18:41:41. Restarted the user's handover service. A fresh Windows connection is needed to verify recovery.
+
+### Physical retry after the user service restart
+
+The loop repeated. The system RDP service had restarted while desktop 2 already existed. Source inspection found that startup enumeration skipped existing displays without a remote interface, while newly added displays installed a watcher for that interface. A local candidate patch uses the same setup for both. Its diff applied to the saved source in a dry run. The VM regression results are below. A reboot followed by local login after the system RDP service starts is a diagnostic for this startup-order issue.
+
+At 18:48 EST the user confirmed Windows reached the desktop after logging out and back in locally. Hal reported one local user desktop (session 9), the physical seat on the GDM greeter (c8), and one established RDP connection. The desktop had one virtual monitor at 3440 × 1440, 60 Hz, scale 1.0. The user handover service reported zero restarts. This confirms the workaround on physical hardware. The Windows display later showed color corruption.
+
+### Login loop reproduced and fixed in the VM
+
+After a local login and system RDP restart, lock6 transferred the remote ID to the desktop but registered only the greeter. Windows showed the same loop on Hal. With the patched system daemon in VM 2225, the same restart and login sequence resumed session 8 with its original leader, Shell and editor. The client showed 3440 × 1440 at 60 Hz. The boot journal showed zero crashes, handover restarts or lock errors. The VM used FreeRDP without H.264 and the color bars had maximum error 2/255.
+
+The clean lock7 build passed all ten checksums and the VM package audit after reboot. The packaged daemon passed the service restart test with session 5, leader 2369, Shell 2691 and editor 3299 unchanged. The boot journal showed no crash, restart or lock error. The archives are in build/resolute/lock7-packages. Hal runs lock6. The next physical test is the Windows color investigation.
+
+### Windows color corruption
+
+The screenshot on Minerva shows green and purple blocks over parts of the desktop. The session ran from 18:47:37 through local reclaim at 18:54:31 EST. Hal initialized AMD VAAPI and Windows advertised AVC420 and AVC444. To verify actual encoding, a temporary user service override on Hal enables VAAPI timing logs for the next connection. Check for [HWAccel.VAAPI] EncodeFrame[Times] in the user handover journal. Remove the override after the test and restart the user service while local. The file is under $XDG_RUNTIME_DIR/systemd/user/gnome-remote-desktop-handover.service.d/90-color-diagnostics.conf.

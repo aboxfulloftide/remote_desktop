@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 STANDARD = '+rdphandoff1'
-LOCK_LAB = '+rdphandoff2~lock6'
+LOCK_LAB = '+rdphandoff2~lock7'
 BASE = Path('/var/backups/rdp-handoff')
 GROUPS = {
     'gdm3': ['gdm3', 'libgdm1', 'gir1.2-gdm-1.0'],
@@ -219,7 +219,7 @@ def rollback():
     run('sha256sum', '-c', 'SHA256SUMS', cwd=ROOT)
     state = json.loads((ROOT / 'state.json').read_text())
     suffix = state.get('suffix', STANDARD)
-    require(suffix in (STANDARD, LOCK_LAB), 'Unknown backup package variant')
+    require(suffix in (STANDARD, LOCK_LAB, "+rdphandoff2~lock6"), 'Unknown backup package variant')
     changes = []
     for p, v in state['pins'].items():
         actual = installed(p)

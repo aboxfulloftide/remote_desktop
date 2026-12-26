@@ -37,6 +37,17 @@ desktop. A greeter alone does not prove the background desktop locked.
 Finally, sign in locally during a connection and verify the foreground
 desktop stays unlocked after the handover daemon releases the transport.
 
+## Restart with a desktop already running
+
+In the disposable VM, sign in locally, open the marker editor and record
+the output of `test/handoff-owner local 1280x800 0`. Restart only the system
+service with `sudo systemctl restart gnome-remote-desktop.service`. Connect
+and authenticate remotely without signing out locally. Compare the output
+of `test/handoff-owner remote 3440x1440 1` to the original four fields.
+Confirm the client displays the desktop and the physical seat shows the
+greeter. A return to the user picker with only a greeter handover object
+is the lock6 regression.
+
 ## Two clients and a canceled login
 
 Use separate clients A (3440×1440) and B (1920×1080), one test account,

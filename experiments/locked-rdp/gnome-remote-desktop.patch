@@ -15,7 +15,17 @@
          freerdp_settings_get_uint32 (rdp_settings, FreeRDP_OsMajorType);
 --- a/src/grd-daemon-system.c
 +++ b/src/grd-daemon-system.c
-@@ -420,6 +420,12 @@
+@@ -87,9 +87,6 @@
+
+ G_DEFINE_TYPE (GrdDaemonSystem, grd_daemon_system, GRD_TYPE_DAEMON)
+
+-typedef void (*ForeachRemoteDisplayCallback) (GrdDaemonSystem         *daemon_system,
+-                                              GrdDBusGdmRemoteDisplay *remote_display);
+-
+ static void
+ grd_remote_client_free (GrdRemoteClient *remote_client);
+
+@@ -423,6 +420,12 @@
      certificate,
      key);
 
@@ -28,6 +38,54 @@
    if (remote_client->abort_handover_source_id == 0)
      {
        remote_client->abort_handover_source_id =
+@@ -1299,26 +1302,6 @@
+ }
+
+ static void
+-foreach_remote_display (GrdDaemonSystem              *daemon_system,
+-                        ForeachRemoteDisplayCallback  callback)
+-{
+-  GList *objects, *l;
+-
+-  objects = g_dbus_object_manager_get_objects (daemon_system->display_objects);
+-  for (l = objects; l; l = l->next)
+-    {
+-      GrdDBusGdmObject *object = l->data;
+-      GrdDBusGdmRemoteDisplay *remote_display;
+-
+-      remote_display = grd_dbus_gdm_object_peek_remote_display (object);
+-      if (remote_display)
+-        callback (daemon_system, remote_display);
+-    }
+-
+-  g_list_free_full (objects, g_object_unref);
+-}
+-
+-static void
+ on_gdm_object_added (GrdDaemonSystem  *daemon_system,
+                      GrdDBusGdmObject *object)
+ {
+@@ -1379,6 +1362,7 @@
+ {
+   GrdDaemonSystem *daemon_system = user_data;
+   g_autoptr (GError) error = NULL;
++  GList *objects;
+
+   daemon_system->display_objects =
+     grd_dbus_gdm_object_manager_client_new_for_bus_finish (result, &error);
+@@ -1389,7 +1373,11 @@
+       return;
+     }
+
+-  foreach_remote_display (daemon_system, register_handover_for_display);
++  /* Local displays may acquire their remote interface after startup. */
++  objects = g_dbus_object_manager_get_objects (daemon_system->display_objects);
++  for (GList *l = objects; l; l = l->next)
++    on_gdm_object_added (daemon_system, l->data);
++  g_list_free_full (objects, g_object_unref);
+
+   g_signal_connect_object (daemon_system->display_objects,
+                            "object-added",
 --- a/src/grd-daemon-handover.c
 +++ b/src/grd-daemon-handover.c
 @@ -54,8 +54,10 @@
